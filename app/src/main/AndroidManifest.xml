@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
+    <application android:allowBackup="false" android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
+        android:description="@string/app_description" android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="false">
+        <meta-data android:name="local.cindercat.reader.developer" android:value="@string/app_developer" />
+        <meta-data android:name="local.cindercat.reader.website" android:value="@string/app_website" />
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" /><data android:mimeType="application/epub+zip" /><data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-mobipocket-ebook" /><data android:mimeType="text/plain" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+            </intent-filter>
+        </activity>
+        <service android:name=".SyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+    </application>
+</manifest>

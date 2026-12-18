@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">CinderLiber</string>
+    <string name="app_developer">CinderCat</string>
+    <string name="app_website">https://cindercat.cc</string>
+    <string name="app_description">A private, independent e-reader and personal digital library supporting PDF and EPUB files.</string>
+    <string name="webview_required">Update Android System WebView, then reopen %1$s. This reader requires WebView 133 or later.</string>
+    <string name="invalid_backup">Select a %1$s backup file.</string>
+    <color name="brand_charcoal">#150E0E</color>
+    <color name="brand_ash">#F8EFE6</color>
+    <color name="brand_ember">#942F06</color>
+</resources>

@@ -1,0 +1,900 @@
+import { ReadingView, defaultPrefs, palette, themeColors } from './reader.js';
+
+const $ = id => document.getElementById(id);
+const APP_NAME = 'CinderLiber';
+const SYNC_TITLE = APP_NAME + ' sync & backup';
+const DEFAULT_READER = 'default';
+const create = (tag, text, css) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (css) node.className = css;
+  return node;
+};
+const button = (text, run, css = 'option') => {
+  const node = create('button', text, css);
+  node.onclick = () => Promise.resolve().then(run).catch(error => notice(error.message));
+  return node;
+};
+const awaiting = new Map();
+let serial = 0, toastTimer, saveTimer, syncTimer, readingStart = 0;
+let chromeTimer, pushTimer, syncInFlight, lastSyncAttempt = 0;
+let books = [], records = {}, connection = {}, current = null, auto = false, speaking = false;
+let preference = {}, shelfMode = 'All books', listeningNote = null;
+let bookPreferences = {};
+let installedFonts = [];
+let footnoteView, footnoteHome, openGeneration = 0;
+let dictionary = {};
+let readerId = DEFAULT_READER, readers = [{ id: DEFAULT_READER, name: 'My reading' }], switchingReader = false;
+try { preference = JSON.parse(localStorage.getItem('preferences')) || {}; } catch {}
+
+function host(action, data = {}) {
+  return new Promise((resolve, reject) => {
+    if (!window.ReaderHost) { reject(new Error('Open this reader in the Android app.')); return; }
+    const id = ++serial;
+    awaiting.set(id, { resolve, reject });
+    ReaderHost.postMessage(JSON.stringify({ id, action, data }));
+  });
+}
+if (window.ReaderHost) ReaderHost.onmessage = event => {
+  const message = JSON.parse(event.data);
+  if (message.event === 'connectionChanged') {
+    connection = message.value;
+    if ($('sheet').open && $('sheet-title').textContent === SYNC_TITLE) syncPanel();
+    notice(connection.status);
+    if (connection.configured) synchronize(false).catch(() => {});
+    return;
+  }
+  if (message.event === 'speechEnded') { speaking = false; $('audio').textContent = 'Listen'; return; }
+  const pending = awaiting.get(message.id);
+  if (!pending) return;
+  awaiting.delete(message.id);
+  if (message.error) pending.reject(new Error(message.error));
+  else pending.resolve(message.value);
+};
+
+function notice(message) {
+  if (!message) return;
+  clearTimeout(toastTimer);
+  const modal = $('sheet').open;
+  const status = modal ? $('sheet-status') : $('toast');
+  (modal ? $('toast') : $('sheet-status')).hidden = true;
+  status.textContent = message;
+  status.hidden = false;
+  toastTimer = setTimeout(() => { status.hidden = true; }, 5500);
+}
+
+function openSheet(title, ...content) {
+  clearTimeout(chromeTimer);
+  if (current && chromeHidden()) setChromeHidden(false);
+  if (footnoteView) {
+    footnoteView.remove();
+    footnoteView = null;
+    footnoteHome = null;
+  }
+  $('sheet-title').textContent = title;
+  $('sheet-status').hidden = true;
+  $('sheet-body').replaceChildren(...content);
+  if (!$('sheet').open) $('sheet').showModal();
+}
+function closeSheet() { if ($('sheet').open) $('sheet').close(); }
+$('sheet-close').onclick = closeSheet;
+$('sheet').addEventListener('close', () => {
+  if (footnoteView) {
+    footnoteView.remove();
+    footnoteView = null;
+    if (footnoteHome && current?.id === footnoteHome.id) reading.view?.renderer?.render?.();
+    footnoteHome = null;
+  }
+});
+
+function field(name, value = '', type = 'text') {
+  const row = create('label', name, 'field');
+  const input = create('input');
+  input.type = type;
+  input.value = value;
+  row.append(input);
+  return [row, input];
+}
+function pill(text, choices, selected, choose) {
+  const row = create('div', undefined, 'pill-row');
+  const caption = create('small', text);
+  for (const [key, name] of choices) {
+    const option = button(name, () => choose(key), key === selected ? 'active' : '');
+    option.setAttribute('aria-pressed', String(key === selected));
+    row.append(option);
+  }
+  const group = create('div');
+  group.append(caption, row);
+  return group;
+}
+
+function update(library) {
+  if (!library || (library.reader || DEFAULT_READER) !== readerId) return;
+  books = library.books;
+  records = library.reading;
+  readers = library.readers || readers;
+  $('reader-name').textContent = readers.find(reader => reader.id === readerId)?.name || 'My reading';
+  if (current) reading.setMarks(marksFor(current.id));
+  renderLibrary();
+}
+function readerStorage(key) { return readerId === DEFAULT_READER ? key : key + ':' + readerId; }
+function readerSetting(key) {
+  try { return JSON.parse(localStorage.getItem(readerStorage(key))) || {}; } catch { return {}; }
+}
+function loadReader(library) {
+  readerId = library.reader || DEFAULT_READER;
+  bookPreferences = readerSetting('bookPreferences');
+  dictionary = readerSetting('readingSeconds');
+  update(library);
+  $('switch-reader').disabled = false;
+}
+async function chooseReader(action, args) {
+  if (switchingReader || current) return;
+  switchingReader = true;
+  ++openGeneration;
+  $('switch-reader').disabled = true;
+  try {
+    const library = await host(action, args);
+    shelfMode = 'All books';
+    $('shelf').textContent = shelfMode;
+    $('filter').value = '';
+    closeSheet();
+    loadReader(library);
+    notice('Reading as ' + $('reader-name').textContent);
+    Promise.resolve(syncInFlight).then(() => refreshSync(true)).catch(() => {});
+  } finally {
+    switchingReader = false;
+    $('switch-reader').disabled = false;
+  }
+}
+function readerPanel() {
+  if (switchingReader) return;
+  const [row, name] = field('New reader name');
+  name.maxLength = 40;
+  const add = button('Add reader', () => chooseReader('addReader', { name: name.value }), 'primary');
+  name.onkeydown = event => {
+    if (event.key === 'Enter') add.click();
+  };
+  openSheet('Switch reader',
+    create('p', 'Readers share the same books. Each reader keeps their own marks and reading position.'),
+    ...readers.map(reader => {
+      const selected = reader.id === readerId;
+      const option = button(reader.name + (selected ? ' · Current reader' : ''),
+        () => selected ? closeSheet() : chooseReader('switchReader', { reader: reader.id }));
+      option.setAttribute('aria-pressed', String(selected));
+      return option;
+    }),
+    row, add);
+}
+$('switch-reader').onclick = readerPanel;
+
+function positionOf(id) { return records['progress:' + id] || {}; }
+function shelfDetails(book) {
+  return readerId === DEFAULT_READER ? book : records['shelf:' + book.id] || {};
+}
+function saveShelfDetails(book, fields) {
+  return readerId === DEFAULT_READER ? saveBook(book, fields)
+    : saveRecord('shelf:' + book.id, { ...shelfDetails(book), ...fields });
+}
+function marksFor(id) {
+  return Object.entries(records).filter(([key, mark]) => key.startsWith('mark:' + id + ':') && !mark.deleted)
+    .map(([key, mark]) => ({ ...mark, id: key.split(':').at(-1) }))
+    .sort((a, b) => a.fraction - b.fraction);
+}
+function progressText(id) {
+  const fraction = positionOf(id).fraction;
+  return typeof fraction === 'number' && fraction > 0 ? ' · ' + Math.round(fraction * 100) + '%' : '';
+}
+function cover(book) {
+  const icon = create('div', undefined, 'cover');
+  icon.dataset.tone = String(parseInt(book.id.slice(0, 2), 16) % 4);
+  icon.append(create('span', (book.title || 'B').slice(0, 1), 'cover-glyph'));
+  if (book.cover && book.local) {
+    const img = create('img');
+    img.alt = '';
+    img.src = '/cover/' + book.id;
+    img.onerror = () => img.remove();
+    icon.append(img);
+  }
+  return icon;
+}
+function renderLibrary() {
+  const query = $('filter').value.trim().toLocaleLowerCase();
+  const ordered = [...books].sort((a,b) => (positionOf(b.id).readAt || b.added || 0) - (positionOf(a.id).readAt || a.added || 0));
+  const latest = !query && ordered.find(book => book.local && positionOf(book.id).readAt);
+  const resume = $('resume');
+  resume.hidden = !latest || shelfMode !== 'All books';
+  resume.replaceChildren();
+  if (latest) {
+    const control = button('', () => openBook(latest), '');
+    control.append(create('p', 'Continue reading'), create('h2', latest.title), create('p', [latest.author, progressText(latest.id).replace(/^ · /, '')].filter(Boolean).join(' · ')));
+    resume.append(cover(latest), control, create('span', '›', 'resume-arrow'));
+  }
+  const list = ordered.filter(book =>
+    (shelfMode === 'All books' || (shelfMode === 'Favorites' && shelfDetails(book).favorite) ||
+     (shelfMode === 'Finished' && (shelfDetails(book).finished || positionOf(book.id).fraction >= .995)) ||
+     (shelfMode.startsWith('#') && (book.tags || []).includes(shelfMode.slice(1)))) &&
+    (!query || [book.title, book.author, book.format, ...(book.tags || [])].some(value => String(value || '').toLocaleLowerCase().includes(query))));
+  const grid = $('books');
+  grid.className = localStorage.getItem('layout') === 'list' ? 'list' : '';
+  grid.replaceChildren();
+  $('library-tools').hidden = books.length === 0;
+  $('empty').hidden = list.length !== 0;
+  $('empty').querySelector('h2').textContent = books.length ? 'No matching books' : 'Make yourself a shelf';
+  $('empty').querySelector('p').textContent = books.length ? 'Try another search or shelf.' : 'Import a book to get started.';
+  for (const book of list) {
+    const node = button('', () => openBook(book), 'book-card');
+    node.append(cover(book), create('span', book.title, 'name'),
+      create('span', [book.author, book.format.toUpperCase()].filter(Boolean).join(' · ') + progressText(book.id) + (book.local ? '' : ' · Cloud'), 'mini'));
+    grid.append(node);
+  }
+}
+$('filter').oninput = renderLibrary;
+$('view-mode').onclick = () => {
+  localStorage.setItem('layout', localStorage.getItem('layout') === 'list' ? 'grid' : 'list');
+  renderLibrary();
+};
+$('shelf').onclick = () => {
+  const tags = new Set(books.flatMap(book => book.tags || []));
+  openSheet('Shelves', ...['All books','Favorites','Finished', ...[...tags].sort().map(x => '#' + x)].map(name =>
+    button(name, () => { shelfMode = name; $('shelf').textContent = name; closeSheet(); renderLibrary(); })));
+};
+$('import').onclick = () => Promise.resolve(host('pick')).then(result => {
+  if (!result) return;
+  update(result.library);
+  if (result.failures.length) notice(result.failures.join(' '));
+  if (result.ids.length === 1) return openBook(books.find(book => book.id === result.ids[0]));
+  if (result.ids.length) notice(result.ids.length + ' books imported.');
+}).catch(error => notice(error.message));
+
+async function saveRecord(key, value) {
+  records[key] = value;
+  await host('record', { key, value, reader: readerId });
+  queueForegroundSync();
+}
+async function saveBook(book, fields) {
+  const value = { ...book, ...fields };
+  delete value.local;
+  delete value.id;
+  await host('record', { key: 'book:' + book.id, value });
+  const next = { ...book, ...fields };
+  books = books.map(item => item.id === book.id ? next : item);
+  if (current?.id === book.id) current = next;
+  renderLibrary();
+}
+function persistPosition() {
+  clearTimeout(saveTimer);
+  if (!current || !reading.location) return Promise.resolve();
+  const key = 'progress:' + current.id;
+  const previous = records[key];
+  const next = reading.location;
+  if (previous && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
+      (!previous.mode || previous.mode === next.mode)) return Promise.resolve();
+  return saveRecord(key, { ...reading.location, readAt: Date.now() });
+}
+function seconds() {
+  if (current && readingStart) {
+    const delta = Math.max(0, Math.min(600, Math.round((Date.now() - readingStart) / 1000)));
+    dictionary[current.id] = (dictionary[current.id] || 0) + delta;
+    localStorage.setItem(readerStorage('readingSeconds'), JSON.stringify(dictionary));
+    readingStart = Date.now();
+  }
+}
+const reading = new ReadingView($('reader'), {
+  position(info, ready) {
+    $('seek').value = String(Math.round(info.fraction * 1000));
+    $('progress').textContent = Math.round(info.fraction * 100) + '%';
+    if (ready) {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => persistPosition().catch(error => notice(error.message)), 330);
+    }
+  },
+  selection(selected) { $('selection-actions').hidden = !selected; },
+  showMark(mark) { markEditor(mark); },
+  toggleChrome() { setChromeHidden(!chromeHidden()); },
+  controlsHidden: chromeHidden,
+  scrolled() { scheduleChrome(); },
+  external(value) { openSheet('External link', create('p', String(value || ''))); },
+  footnote(view) {
+    openSheet('Footnote');
+    footnoteView = view;
+    footnoteHome = current;
+    view.style.cssText = 'display:block;width:100%;height:270px';
+    $('sheet-body').append(view);
+  },
+});
+function chromeHidden() { return $('read').classList.contains('immersive'); }
+function setChromeHidden(hidden) {
+  clearTimeout(chromeTimer);
+  $('read').classList.toggle('immersive', hidden);
+  for (const bar of $('read').querySelectorAll('.read-head, .read-foot')) bar.inert = hidden;
+  host('readerChrome', { hidden, keepAwake: Boolean(current && reading.prefs.keepAwake) }).catch(() => {});
+}
+function scheduleChrome(delay = 1200) {
+  if (!current || !reading.prefs.hideChrome || chromeHidden() || $('sheet').open || reading.selection) return;
+  clearTimeout(chromeTimer);
+  chromeTimer = setTimeout(() => {
+    if (current && !$('sheet').open && !reading.selection) setChromeHidden(true);
+  }, delay);
+}
+function preferencesFor(id) { return { ...defaultPrefs, ...preference, ...bookPreferences[id] }; }
+
+async function openBook(book) {
+  if (!book || switchingReader) return;
+  const generation = ++openGeneration;
+  if (connection.configured) {
+    await Promise.race([refreshSync(), new Promise(resolve => setTimeout(resolve, 1600))]);
+    if (generation !== openGeneration) return;
+    book = books.find(item => item.id === book.id) || book;
+  }
+  if (!book.local) {
+    notice('Downloading book…');
+    update(await host('download', { id: book.id }));
+    if (generation !== openGeneration) return;
+    book = books.find(item => item.id === book.id);
+  }
+  closeSheet();
+  current = book;
+  $('library').hidden = true;
+  $('read').hidden = false;
+  setChromeHidden(false);
+  $('read-title').textContent = book.title;
+  $('progress').textContent = '0%';
+  $('seek').value = '0';
+  $('selection-actions').hidden = true;
+  readingStart = Date.now();
+  try {
+    const metadata = await reading.open(book, positionOf(book.id), preferencesFor(book.id), marksFor(book.id));
+    if (generation !== openGeneration || !metadata) return;
+    setChromeHidden(false);
+    scheduleChrome(2600);
+    $('read-title').textContent = metadata.title;
+    if (metadata.title !== book.title || metadata.author !== (book.author || '') || !book.language) await saveBook(book, metadata);
+    if (!book.cover) reading.cover().then(async jpeg => {
+      if (jpeg) {
+        await host('cover', { id: book.id, jpeg });
+        await saveBook(books.find(item => item.id === book.id) || book, { cover: true });
+      }
+    }).catch(() => {});
+  } catch (error) {
+    if (generation === openGeneration) {
+      await leaveBook(false);
+      notice('Could not open the book. ' + (error?.message || 'Check that it is DRM-free and readable.'));
+    }
+  }
+}
+async function leaveBook(save = true) {
+  ++openGeneration;
+  if (save) {
+    seconds();
+    await persistPosition();
+  }
+  reading.close();
+  current = null;
+  setChromeHidden(false);
+  auto = false;
+  if (speaking) await stopSpeech();
+  readingStart = 0;
+  closeSheet();
+  $('read').hidden = true;
+  $('library').hidden = false;
+  renderLibrary();
+  refreshSync(true);
+}
+$('back').onclick = () => leaveBook().catch(error => notice(error.message));
+window.goBackInReader = () => {
+  if ($('sheet').open) closeSheet();
+  else if (current && chromeHidden()) setChromeHidden(false);
+  else if (current) leaveBook().catch(error => notice(error.message));
+  else return false;
+  return true;
+};
+$('seek').onchange = async () => reading.fraction(Number($('seek').value) / 1000);
+
+function appearance() {
+  const pref = reading.prefs;
+  const hasPerBook = Boolean(bookPreferences[current.id]);
+  const change = async (patch, rerender = true) => {
+    if (hasPerBook) {
+      bookPreferences[current.id] = { ...bookPreferences[current.id], ...patch };
+      localStorage.setItem(readerStorage('bookPreferences'), JSON.stringify(bookPreferences));
+    } else {
+      preference = { ...preference, ...patch };
+      localStorage.setItem('preferences', JSON.stringify(preference));
+    }
+    const needsReload = current.format === 'pdf' && 'pdfMode' in patch && patch.pdfMode !== pref.pdfMode;
+    if (needsReload) {
+      await persistPosition();
+      await openBook(current);
+      if (current) appearance();
+    } else {
+      reading.prefs = preferencesFor(current.id);
+      reading.applyPreferences();
+      setChromeHidden(false);
+      if (rerender) appearance();
+    }
+  };
+  const slide = (caption, key, min, max, step) => {
+    const [row, slider] = field(caption + ' · ' + pref[key], String(pref[key]), 'range');
+    slider.min = min; slider.max = max; slider.step = step; slider.value = pref[key];
+    slider.oninput = () => { row.firstChild.textContent = caption + ' · ' + slider.value; };
+    slider.onchange = () => change({ [key]: Number(slider.value) }, false).catch(error => notice(error.message));
+    return row;
+  };
+  const check = (caption, key) => {
+    const row = create('label', undefined, 'field check');
+    const box = create('input');
+    box.type = 'checkbox';
+    box.checked = Boolean(pref[key]);
+    box.onchange = () => change({ [key]: box.checked }, false).catch(error => notice(error.message));
+    row.append(box, document.createTextNode(caption));
+    return row;
+  };
+  const [paper, text] = themeColors(pref);
+  const colorControls = create('div', undefined, 'reading-colors');
+  for (const [key, label, value] of [['paper', 'Background color', paper], ['text', 'Text color', text]]) {
+    const [row, input] = field(label, value, 'color');
+    input.onchange = () => change({ [key]: input.value }, false).catch(error => notice(error.message));
+    colorControls.append(row);
+  }
+  const fixed = current.format === 'pdf' && pref.pdfMode === 'page';
+  openSheet('Appearance',
+    ...(current.format === 'pdf' ? [pill('PDF view', [['page','Original pages'],['text','Reflow text']], pref.pdfMode, v => change({ pdfMode: v }))] : []),
+    pill('Theme presets', [['paper','Paper'],['white','White'],['sepia','Sepia'],['night','Night'],['oled','Pure black']], pref.theme, v => change({ theme: v, paper: '', text: '' })),
+    ...(fixed ? [create('p', 'Original pages keep their printed fonts. Choose Reflow text to adjust the font and text color.'),
+      pill('Page fit', [['fit-width','Fit width'],['fit-page','Fit page']], pref.zoom, v => change({ zoom: v }))] : [colorControls]),
+    pill('Layout', [['scroll','Continuous'],['pages','Pages']], pref.flow, v => change({ flow: v })),
+    ...(!fixed ? [
+      pill('Typeface', [['serif','Serif'],['sans','Sans'],['condensed','Condensed'],['mono','Mono'],['publisher','Publisher'],
+        ...installedFonts.map(font => ['local:' + font.id, font.name])], pref.family, v => change({ family: v })),
+      button('Import font', async () => {
+        const font = await host('importFont');
+        if (!font) return;
+        installedFonts = await host('fonts');
+        if (current) await change({ family: 'local:' + font.id });
+      }),
+      slide('Text size', 'size', 12, 44, 1),
+      slide('Line spacing', 'spacing', 1, 2.4, .05),
+      slide('Margins', 'margin', 0, 55, 1),
+      pill('Alignment', [['original','Original'],['start','Start'],['justify','Justify']], pref.align, v => change({ align: v })),
+    ] : []),
+    pill('Columns', [['auto','Auto'],['one','One']], pref.columns, v => change({ columns: v })),
+    check('Hide controls while reading', 'hideChrome'),
+    check('Keep screen awake', 'keepAwake'),
+    slide('Auto-scroll speed', 'speed', 10, 110, 1),
+    slide('Read aloud speed', 'speech', 50, 200, 5),
+    button(hasPerBook ? 'Use library defaults' : 'Customize this book separately', async () => {
+      const previousPdfMode = reading.prefs.pdfMode;
+      if (hasPerBook) delete bookPreferences[current.id];
+      else bookPreferences[current.id] = { ...reading.prefs };
+      localStorage.setItem(readerStorage('bookPreferences'), JSON.stringify(bookPreferences));
+      const next = preferencesFor(current.id);
+      if (current.format === 'pdf' && previousPdfMode !== next.pdfMode) {
+        await persistPosition();
+        await openBook(current);
+      } else {
+        reading.prefs = next;
+        reading.applyPreferences();
+        setChromeHidden(false);
+      }
+      if (current) appearance();
+    }));
+}
+$('appearance').onclick = appearance;
+
+function contents() {
+  const items = [];
+  function add(children, depth) {
+    for (const node of children) {
+      const option = button(node.label || 'Section', async () => { await reading.goTo(node.href); closeSheet(); });
+      option.style.paddingInlineStart = Math.min(45, depth * 10) + 9 + 'px';
+      items.push(option);
+      add(node.subitems || node.children || [], depth + 1);
+    }
+  }
+  add(reading.toc(), 0);
+  const pages = reading.pages();
+  if ((current.format === 'pdf' || !items.length) && pages > 1) {
+    const [row, number] = field('Page or section number', '', 'number');
+    number.min = 1; number.max = pages;
+    items.unshift(row, button('Jump to page or section', async () => {
+      const page = Math.max(1, Math.min(pages, Number(number.value) || 1));
+      await reading.goTo(page - 1);
+      closeSheet();
+    }));
+  }
+  openSheet('Contents', ...(items.length ? items : [create('p', 'This book has no table of contents.')]));
+}
+$('navigation').onclick = contents;
+
+async function jumpMark(mark) {
+  if (mark.cfi && reading.matchMode(mark)) {
+    try { await reading.goTo(mark.cfi); }
+    catch { await reading.fraction(mark.fraction || 0); }
+  } else await reading.fraction(mark.fraction || 0);
+  closeSheet();
+}
+function marksPanel() {
+  const marks = marksFor(current.id);
+  const list = marks.map(mark => {
+    const row = create('div', undefined, 'note-line');
+    const title = mark.type === 'bookmark' ? (mark.chapter || 'Bookmark') : (mark.quote || 'Note');
+    row.append(button(title, () => jumpMark(mark)), button('Edit', () => markEditor(mark), 'quiet'));
+    return row;
+  });
+  openSheet('Marks', ...(list.length ? list : [create('p', 'Bookmarks, highlights, and notes will appear here.')]),
+    button('Export as Markdown', () => exportMarks(marks)));
+}
+$('annotations').onclick = marksPanel;
+
+async function commitMark(mark) {
+  await saveRecord('mark:' + current.id + ':' + mark.id, mark);
+  reading.setMarks(marksFor(current.id));
+}
+$('bookmark').onclick = async () => {
+  if (!reading.location) return;
+  try {
+    const location = reading.location;
+    const prior = marksFor(current.id).find(mark => mark.type === 'bookmark' && reading.matchMode(mark) && mark.cfi === location.cfi);
+    await commitMark(prior ? { ...prior, deleted: true } : { id: crypto.randomUUID(), ...location, type: 'bookmark' });
+    notice(prior ? 'Bookmark removed.' : 'Bookmark saved.');
+  } catch (error) { notice(error.message); }
+};
+function selectionMark() {
+  const selected = reading.selection;
+  if (!selected) return null;
+  return { id: crypto.randomUUID(), cfi: selected.cfi, quote: selected.quote, note: '',
+    color: localStorage.getItem('markColor') || 'amber', fraction: reading.location?.fraction || 0,
+    chapter: reading.location?.chapter || '', mode: reading.mode, type: 'highlight' };
+}
+$('make-highlight').onclick = async () => {
+  const mark = selectionMark();
+  if (!mark) return;
+  try { await commitMark(mark); reading.clearSelection(); notice('Highlight saved.'); }
+  catch (error) { notice(error.message); }
+};
+$('make-note').onclick = () => {
+  const mark = selectionMark();
+  if (mark) { reading.clearSelection(); markEditor(mark); }
+};
+$('copy-selection').onclick = async () => {
+  const quote = reading.selection?.quote;
+  if (quote) {
+    try { await navigator.clipboard.writeText(quote); notice('Copied.'); }
+    catch { openSheet('Selected text', create('p', quote)); }
+    reading.clearSelection();
+  }
+};
+function markEditor(mark) {
+  const textarea = create('textarea');
+  textarea.value = mark.note || '';
+  textarea.placeholder = 'Write a note';
+  textarea.maxLength = 4000;
+  let color = mark.color || 'amber';
+  const colors = create('div', undefined, 'pill-row');
+  for (const [key, value] of Object.entries(palette)) {
+    const colorButton = button(key[0].toUpperCase() + key.slice(1), () => {
+      color = key;
+      localStorage.setItem('markColor', key);
+      for (const control of colors.children) control.style.outline = control === colorButton ? '2px solid var(--ember)' : '';
+    }, '');
+    colorButton.style.background = value;
+    colorButton.style.outline = key === color ? '2px solid var(--ember)' : '';
+    colors.append(colorButton);
+  }
+  const title = mark.type === 'bookmark' ? 'Bookmark' : 'Highlight';
+  openSheet(title, create('p', mark.quote || mark.chapter || title),
+    ...(mark.type === 'bookmark' ? [] : [colors]), textarea,
+    button('Save', async () => { await commitMark({ ...mark, color, note: textarea.value }); closeSheet(); notice('Saved.'); }),
+    button('Go to passage', () => jumpMark(mark)),
+    button('Remove', async () => { await commitMark({ ...mark, deleted: true }); marksPanel(); }));
+}
+async function exportMarks(marks) {
+  const text = '# ' + current.title + '\n\n' + marks.map(m =>
+    '### ' + (m.chapter || m.type) + '\n\n' + (m.quote ? '> ' + m.quote.replace(/\n/g,'\n> ') + '\n\n' : '') + (m.note || '')).join('\n\n') +
+    '\n\n' + (records['notebook:' + current.id]?.text || '');
+  const result = await host('export', { text, mime: 'text/markdown', name: 'Reading notes.md' });
+  if (result?.saved) notice('Notes exported.');
+}
+
+$('search').onclick = () => {
+  const [row, input] = field('Search this book', '', 'search');
+  const results = create('div');
+  let queryVersion = 0;
+  async function run() {
+    const version = ++queryVersion, query = input.value.trim();
+    if (!query) return;
+    results.textContent = 'Searching…';
+    let count = 0;
+    await reading.find(query, (cfi, excerpt, chapter) => {
+      if (version !== queryVersion) return;
+      if (!count++) results.replaceChildren();
+      const result = button(excerpt, async () => { await reading.goTo(cfi); closeSheet(); });
+      if (chapter) result.title = chapter;
+      results.append(result);
+    });
+    if (!count && version === queryVersion) results.textContent = 'No matches.';
+  }
+  input.onkeydown = event => { if (event.key === 'Enter') run().catch(error => notice(error.message)); };
+  openSheet('Find', row, button('Search', run, 'primary'), results);
+};
+
+function bookNotebook() {
+  const textarea = create('textarea');
+  const key = 'notebook:' + current.id;
+  textarea.value = records[key]?.text || '';
+  textarea.maxLength = 14000;
+  textarea.placeholder = 'Notes about this book';
+  openSheet('Notebook', textarea, button('Save', async () => { await saveRecord(key, { text: textarea.value }); closeSheet(); notice('Notebook saved.'); }));
+}
+
+function bookDetails() {
+  const book = current;
+  const [title, titleInput] = field('Title', current.title);
+  const [author, authorInput] = field('Author', current.author || '');
+  const [tags, tagsInput] = field('Tags (comma-separated)', (current.tags || []).join(', '));
+  const [rating, ratingInput] = field('Rating (0–5)', String(shelfDetails(book).rating || ''), 'number');
+  const review = create('textarea');
+  review.placeholder = 'Review';
+  review.maxLength = 4000;
+  review.value = shelfDetails(book).review || '';
+  ratingInput.min = 0; ratingInput.max = 5;
+  openSheet('Book details', title, author, tags, rating, review,
+    button('Save', async () => {
+      const details = { title: titleInput.value.trim().slice(0, 400) || book.title,
+        author: authorInput.value.trim().slice(0, 400),
+        tags: [...new Set(tagsInput.value.split(',').map(x => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 24) };
+      const personal = { rating: Math.max(0, Math.min(5, Math.round(Number(ratingInput.value) || 0))), review: review.value };
+      if (readerId === DEFAULT_READER) await saveBook(book, { ...details, ...personal });
+      else {
+        await saveRecord('shelf:' + book.id, { ...shelfDetails(book), ...personal });
+        await saveBook(book, details);
+      }
+      if (current?.id === book.id) $('read-title').textContent = current.title;
+      closeSheet();
+    }));
+}
+$('reader-more').onclick = () => {
+  if (!current) return;
+  seconds();
+  const mins = Math.floor((dictionary[current.id] || 0) / 60);
+  openSheet('Reading tools',
+    button('Read without controls', () => { closeSheet(); setChromeHidden(true); }),
+    button(auto ? 'Stop auto-scroll' : 'Start auto-scroll', () => {
+      auto = !auto;
+      reading.auto(auto, () => { auto = false; notice('End of book.'); });
+      closeSheet();
+      notice(auto ? 'Auto-scroll on. Tap the page and open Reading tools to stop.' : 'Auto-scroll off.');
+    }),
+    button('Notebook', bookNotebook),
+    button('Book details', bookDetails),
+    button(shelfDetails(current).favorite ? 'Remove from favorites' : 'Add to favorites', async () => {
+      await saveShelfDetails(current, { favorite: !shelfDetails(current).favorite }); closeSheet();
+    }),
+    button(shelfDetails(current).finished ? 'Mark as unread' : 'Mark as finished', async () => {
+      await saveShelfDetails(current, { finished: !shelfDetails(current).finished }); closeSheet();
+    }),
+    button('Reading time on this device', () => openSheet('Reading time', create('p', mins + ' minutes with this book.'))),
+    button('Remove from library…', () => {
+      openSheet('Remove book', create('p', 'This hides the book on synced devices. Existing file copies and marks are retained.'),
+        button('Remove', async () => { await saveBook(current, { removed: true }); await leaveBook(); }));
+    }));
+};
+
+async function stopSpeech() {
+  speaking = false;
+  $('audio').textContent = 'Listen';
+  await host('ttsStop');
+}
+$('audio').onclick = async () => {
+  try {
+    if (speaking) { await stopSpeech(); return; }
+    const text = reading.currentText();
+    if (!text) { notice('Select text or open a page with readable text.'); return; }
+    await host('ttsStart', { text: text.slice(0, 35_000), language: current?.language || 'en', speed: reading.prefs.speech });
+    speaking = true;
+    $('audio').textContent = 'Stop';
+  } catch (error) { notice(error.message); }
+};
+
+function scheduleRefresh() {
+  clearInterval(syncTimer);
+  syncTimer = setInterval(async () => {
+    if (!connection.configured || document.hidden) return;
+    try {
+      const next = await host('connection');
+      if (next.statusTime !== connection.statusTime) {
+        connection = next;
+        if (!current) update(await host('library'));
+      }
+      if (!current) refreshSync();
+    } catch {}
+  }, 12000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && current) {
+    seconds();
+    readingStart = 0;
+    persistPosition().catch(() => {});
+  } else if (!document.hidden) {
+    if (current) readingStart = Date.now();
+    refreshSync();
+  }
+});
+function queueForegroundSync() {
+  if (!connection.configured) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => { if (!document.hidden) refreshSync(true); }, 1800);
+}
+function refreshSync(force = false) {
+  if (!connection.configured) return Promise.resolve();
+  if (syncInFlight) return syncInFlight;
+  return force || Date.now() - lastSyncAttempt > 12000 ? synchronize(false) : Promise.resolve();
+}
+async function synchronize(show = true) {
+  if (!syncInFlight) {
+    lastSyncAttempt = Date.now();
+    syncInFlight = host('sync').then(updated => {
+      connection = updated.sync;
+      update(updated.library);
+      return true;
+    }).catch(async error => {
+      try { connection = await host('connection'); }
+      catch { connection.status = error.message; }
+      return false;
+    }).finally(() => { syncInFlight = null; });
+  }
+  const success = await syncInFlight;
+  if (show) {
+    if ($('sheet').open && $('sheet-title').textContent === SYNC_TITLE) syncPanel();
+    notice(connection.status || (success ? 'Reading sync finished.' : 'Reading sync could not finish.'));
+  }
+}
+function backupActions() {
+  return [
+    button('Export reading data', async () => {
+      const records = await host('backupData');
+      const saved = await host('export', { name: APP_NAME + ' backup.json', mime: 'application/json', text: JSON.stringify({ version: 1, records }) });
+      if (saved?.saved) notice('Reading backup exported.');
+    }),
+    button('Restore reading data', async () => {
+      const restored = await host('restore');
+      if (restored) { update(restored); notice('Reading data restored.'); }
+    }),
+  ];
+}
+function syncPanel() {
+  if (connection.configured) {
+    const row = create('label', undefined, 'field check');
+    const upload = create('input');
+    upload.type = 'checkbox';
+    upload.checked = connection.upload;
+    upload.onchange = async () => {
+      try { connection = await host('bookUploads', { enabled: upload.checked }); notice(connection.upload ? 'Book uploads enabled.' : 'Book uploads disabled.'); }
+      catch (error) { upload.checked = !upload.checked; notice(error.message); }
+    };
+    row.append(upload, document.createTextNode('Also upload book files'));
+    openSheet(SYNC_TITLE, create('p', connection.paired ? `Paired with ${connection.server}` : connection.server), create('p', connection.status), row,
+      button('Sync now', () => synchronize(true), 'primary'), ...backupActions(),
+      button('Help with sync and VPN', readerHelp),
+      button('Disconnect', async () => { connection = await host('disconnect'); syncPanel(); }));
+    return;
+  }
+  const [pairingServer, pairingAddress] = field('Nextcloud server for pairing', connection.server || '', 'url');
+  openSheet(SYNC_TITLE, create('p', 'Pair with a trusted Nextcloud server using a device request and pairing file.'),
+    create('p', connection.status),
+    button('Create device request', async () => {
+      const request = await host('devicePairingRequest');
+      const saved = await host('export', { name: 'CinderLiber device request.json', mime: 'application/json', text: JSON.stringify(request) });
+      if (saved?.saved) notice('Device request saved. Send it to your trusted Nextcloud administrator to make a pairing file.');
+    }),
+    pairingServer,
+    button('Open pairing file', async () => {
+      const result = await host('pairDevice', { server: pairingAddress.value.trim() });
+      if (!result) return;
+      connection = result;
+      syncPanel();
+      await synchronize(true);
+    }, 'primary'),
+    button('Connect to an existing Nextcloud account', legacyConnection),
+    button('Help with sync and VPN', readerHelp),
+    ...backupActions());
+}
+function legacyConnection() {
+  const [server, address] = field('Nextcloud server', connection.server || '', 'url');
+  const [username, user] = field('Nextcloud username');
+  const [password, pass] = field('Nextcloud app password', '', 'password');
+  pass.autocomplete = 'new-password';
+  openSheet(SYNC_TITLE, create('p', 'Connect your Nextcloud account to sync your reading.'),
+    create('p', connection.status), server,
+    button('Connect in browser', async () => { await host('login', { server: address.value.trim() }); notice('Approve access in Nextcloud, then return here.'); }, 'primary'),
+    create('h3', 'Connect with an app password'), username, password,
+    button('Connect', async () => {
+      connection = await host('connect', { server: address.value.trim(), username: user.value.trim(), password: pass.value });
+      pass.value = '';
+      syncPanel();
+      await synchronize(false);
+    }), ...backupActions());
+}
+$('sync-settings').onclick = () => {
+  syncPanel();
+  host('connection').then(settings => { connection = settings; if ($('sheet-title').textContent === SYNC_TITLE && $('sheet').open) syncPanel(); }).catch(error => notice(error.message));
+};
+function readerHelp() {
+  openSheet('How to use CinderLiber',
+    create('h3', 'Read on this device'),
+    create('p', 'Tap Import in the Library and choose an EPUB or PDF in Android Files. Imported books and reading data are stored on the device. You can read and switch readers offline.'),
+    create('h3', 'Sync through a private VPN'),
+    create('p', 'Connect your VPN in Android first if your Nextcloud server is only reachable over that VPN. Ask your administrator for the HTTPS address. In Sync, create a device request for an administrator-issued pairing file, or connect to your Nextcloud account. Tap Sync now to check the connection. Use the same account on each device to find the same reader profiles.'),
+    create('h3', 'Use a directly reachable server'),
+    create('p', 'For a Nextcloud server you can reach directly, enter its HTTPS address under Sync → Connect to an existing Nextcloud account. Approve access in the browser or enter a Nextcloud app password. Reading data syncs when the server is reachable. Enable Also upload book files if you want to download them on your other devices.'),
+    create('h3', 'Browse a book catalog'),
+    create('p', 'Tap Catalog and enter the HTTPS address of an OPDS catalog you can access. Connect your VPN first if the catalog is private. Open a title and download it to read offline. A catalog provides books. Nextcloud sync shares your reading data across devices.'),
+    button('Open sync settings', syncPanel), button('Open book catalogs', catalogHome));
+}
+$('about').onclick = () => {
+  const identity = create('div', undefined, 'about-identity');
+  const mark = create('img');
+  mark.src = 'branding/cinderliber-logo.webp';
+  mark.alt = APP_NAME + ' by CinderCat';
+  mark.width = 720;
+  mark.height = 720;
+  identity.append(mark);
+  openSheet('About ' + APP_NAME, identity,
+    create('p', 'Read freely. Ignite your curiosity.', 'about-tagline'),
+    create('p', 'A private, independent e-reader and personal digital library supporting PDF and EPUB files.'),
+    button('How to use CinderLiber', readerHelp),
+    button('cindercat.cc', () => host('openBrandWebsite')));
+};
+function bookmarksForCatalog() {
+  try { return JSON.parse(localStorage.getItem('catalogs')) || []; } catch { return []; }
+}
+function catalogHome() {
+  const [row, input] = field('OPDS catalog address', '', 'url');
+  openSheet('Book catalogs', row, button('Open catalog', () => catalogBrowse(input.value.trim()), 'primary'),
+    ...bookmarksForCatalog().map(item => {
+      const row = create('div', undefined, 'note-line');
+      row.append(button(item.title, () => catalogBrowse(item.url)),
+        button('Remove', () => {
+          localStorage.setItem('catalogs', JSON.stringify(bookmarksForCatalog().filter(catalog => catalog.url !== item.url)));
+          catalogHome();
+        }, 'quiet'));
+      return row;
+    }));
+}
+async function catalogBrowse(url) {
+  if (!url) return;
+  openSheet('Book catalogs', create('p', 'Opening catalog…'));
+  try {
+    const page = await host('catalog', { url });
+    const items = page.items.map(item => button(item.title, async () => {
+      if (item.navigation) return catalogBrowse(item.href);
+      openSheet(item.title, create('p', new URL(item.href).hostname),
+        button('Download and read', async () => {
+          notice('Downloading book…');
+          const result = await host('catalogDownload', item);
+          update(result.library);
+          await openBook(books.find(book => book.id === result.id));
+        }, 'primary'), button('Back to catalog', () => catalogBrowse(url)));
+    }));
+    openSheet(page.title,
+      button('Catalog addresses', catalogHome),
+      button('Save catalog', () => {
+        localStorage.setItem('catalogs', JSON.stringify([...bookmarksForCatalog().filter(item => item.url !== page.url), { url: page.url, title: page.title }]));
+        notice('Catalog saved.');
+      }), ...(items.length ? items : [create('p', 'This page has no compatible books or subcatalogs.')]),
+      ...(page.next ? [button('Next page', () => catalogBrowse(page.next))] : []));
+  } catch (error) {
+    openSheet('Book catalogs', create('p', error.message), button('Back to catalog addresses', catalogHome));
+  }
+}
+$('catalog').onclick = catalogHome;
+host('start').then(data => {
+  connection = data.sync;
+  loadReader(data.library);
+  if (data.importError) notice(data.importError);
+  if (data.id) openBook(books.find(item => item.id === data.id)).catch(error => notice(error.message));
+  scheduleRefresh();
+  refreshSync(true);
+  host('fonts').then(fonts => { installedFonts = fonts; }).catch(() => {});
+}).catch(error => notice(error.message));

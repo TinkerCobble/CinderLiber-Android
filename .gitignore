@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+vendor-build/
+node_modules/
+app/src/main/assets/engine/
+app/src/main/assets/converters/
+*.apk
+*.jks
+*.keystore

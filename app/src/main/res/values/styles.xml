@@ -1,0 +1,10 @@
+<resources>
+    <style name="AppThemeCommon" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/brand_ember</item>
+    </style>
+    <style name="AppThemeBase" parent="AppThemeCommon" />
+    <style name="AppTheme" parent="AppThemeBase">
+        <item name="android:windowBackground">@drawable/cinderliber_legacy_splash</item>
+    </style>
+</resources>

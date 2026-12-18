@@ -1,0 +1,6 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/brand_charcoal" />
+    <item>
+        <bitmap android:src="@drawable/cinderliber_splash" android:gravity="center" />
+    </item>
+</layer-list>

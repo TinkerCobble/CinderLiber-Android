@@ -1,0 +1,7 @@
+<resources>
+    <style name="AppTheme" parent="AppThemeBase">
+        <item name="android:windowBackground">@color/brand_ash</item>
+        <item name="android:windowSplashScreenBackground">@color/brand_charcoal</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/cinderliber_splash</item>
+    </style>
+</resources>

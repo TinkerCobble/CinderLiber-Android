@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; connect-src 'self' blob:; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="A private, independent e-reader and personal digital library supporting PDF and EPUB files.">
+  <meta name="author" content="CinderCat">
+  <meta name="theme-color" content="#150E0E">
+  <title>CinderLiber</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="branding/cinderliber-favicon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="library">
+    <header class="masthead">
+      <button id="about" class="brand" aria-label="About CinderLiber">
+        <img class="brandmark" src="/res/drawable/cinderliber_app_icon.png" alt="" width="36" height="36">
+        <span class="brand-wordmark">CinderLiber <small>by CinderCat</small></span>
+      </button>
+      <div class="mast-actions"><button id="catalog" class="quiet">Catalog</button><button id="sync-settings" class="quiet" aria-label="Nextcloud and backup settings">Sync</button></div>
+    </header>
+    <div class="library-body">
+      <div class="title-row">
+        <h1>Library</h1>
+        <button id="import" class="primary">＋ Import</button>
+      </div>
+      <button id="switch-reader" class="quiet reader-switch" disabled>
+        <span>Switch reader</span><strong id="reader-name">My reading</strong>
+      </button>
+      <section id="resume" class="resume" hidden></section>
+      <div class="library-tools" id="library-tools" hidden>
+        <input id="filter" type="search" placeholder="Search books" aria-label="Search books">
+        <button id="shelf" class="quiet">All books</button>
+        <button id="view-mode" class="icon" aria-label="Toggle list or grid">▦</button>
+      </div>
+      <section id="books" aria-label="Books"></section>
+      <section class="empty" id="empty" hidden>
+        <div class="book-emblem" aria-hidden="true"><span></span><span></span></div>
+        <h2>Make yourself a shelf</h2>
+        <p>Import a book to get started.</p>
+      </section>
+    </div>
+  </main>
+  <main id="read" hidden>
+    <header class="read-head">
+      <button id="back" class="icon" aria-label="Back to library">‹</button>
+      <span id="read-title"></span>
+      <button id="bookmark" class="icon" aria-label="Add bookmark">♧</button>
+      <button id="appearance" class="icon" aria-label="Reading appearance">Aa</button>
+    </header>
+    <div id="reader"></div>
+    <div id="selection-actions" hidden>
+      <button id="make-highlight">Highlight</button>
+      <button id="make-note">Note</button>
+      <button id="copy-selection">Copy</button>
+    </div>
+    <footer class="read-foot">
+      <div class="read-seek"><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Reading position"><output id="progress">0%</output></div>
+      <div class="read-actions">
+        <button id="navigation">Contents</button><button id="annotations">Marks</button><button id="search">Find</button><button id="audio">Listen</button><button id="reader-more" aria-label="More reading actions">···</button>
+      </div>
+    </footer>
+  </main>
+  <dialog id="sheet">
+    <div class="sheet-header"><h2 id="sheet-title"></h2><button class="icon" id="sheet-close" aria-label="Close">×</button></div>
+    <div id="sheet-status" role="status" aria-live="polite" hidden></div>
+    <div id="sheet-body"></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

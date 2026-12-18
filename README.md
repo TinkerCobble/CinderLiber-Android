@@ -1,0 +1,61 @@
+# CinderLiber
+
+**By CinderCat · Read freely. Ignite your curiosity.**
+
+A private, independent e-reader and personal digital library supporting PDF and EPUB files.
+
+CinderLiber stores DRM-free books and reading data on Android. When you connect Nextcloud, it sends reading changes directly to your server. The app has no vendor account, ads, analytics, billing, or hosted reader service. [cindercat.cc](https://cindercat.cc)
+
+## Choose how to use the reader
+
+- **Offline.** Use **Import** to add a local EPUB or PDF from Android Files. You can read, add marks and switch readers without a network connection.
+- **Private server over a VPN.** Connect the VPN in Android, then use the trusted HTTPS address supplied by your Nextcloud administrator. Pair the device with the administrator's pairing file or sign in to Nextcloud in **Sync**. For a VPN-only server, reconnect the VPN before syncing or downloading a remote book. Read books you already imported or downloaded while offline.
+- **Nextcloud over HTTPS.** For a server Android can reach directly, choose **Sync → Connect to an existing Nextcloud account** and enter its HTTPS address. Use browser approval or a Nextcloud app password. **Sync now** checks the connection. Book transfers are optional.
+- **Shared book catalog.** Open **Catalog** and enter an accessible HTTPS OPDS catalog address. Select a title to download it to the device. Catalog access shares the books, while Nextcloud sync carries reading data. Private catalogs can use the same Android VPN route.
+
+The same instructions are available in **About → How to use CinderLiber** and **Sync → Help with sync and VPN**.
+
+## Read and sync
+
+[Verified Android download and release notes](https://apps.cindercat.cc/cinderliber/)
+
+Use Android 8 or later with Android System WebView 133 or later. The reader shows an update prompt when the installed WebView is too old.
+
+1. Tap **Import** and select a file from Android Files. Files shared from another Android app can also be opened with CinderLiber when the file type is recognized.
+2. Tap the page once to show the controls. Open **Aa** to choose continuous scrolling, colors, a typeface, text size and layout. Choose **Pure black** for a `#000000` page. You can import a font from Android Files. Open a PDF in its original layout or choose **Reflow text** for adjustable typography in PDFs with selectable text.
+3. Connect each Android device to the same Nextcloud account. Use a pairing file if your administrator supplies one. Once paired, import the same book file on both devices. You can also enable **Also upload book files** on the device that has the book, then download it from the other device's shelf.
+4. To test the connection, add a bookmark to a sample book, tap **Sync now**, and check **Marks** on the other device. The app checks for changes as it comes into the foreground and schedules background attempts when Android permits network jobs.
+
+In **Reading tools**, turn on **Auto-scroll** or choose **Read without controls**. Tap **Listen** to read the visible passage or selected text with an installed offline Android voice.
+
+Nextcloud uses the established **CinderCat Reader** folder so earlier installations and CinderLiber can read the same sync data. Position, bookmarks, highlights, notes, notebook entries, and book details participate in sync. File uploads are opt-in. The reading-data export covers library records, marks, and reading positions. Keep copies of the books themselves with your normal file backup.
+
+### Share a library with another reader
+
+On the Library screen, tap **Switch reader**, enter a name, and tap **Add reader**. Each reader keeps a separate reading position, bookmarks, highlights, notes, favorites, and finished books. Imported books remain on the shared shelf. **My reading** retains the library's original reading history. CinderLiber remembers your last selection on each device.
+
+On another device paired to the same Nextcloud account, use **Sync now** and then choose the same reader from **Switch reader**. Readers are available offline once loaded. Anyone using that shared connection can select any of its readers. For separate access permissions, use separate Nextcloud accounts. **Export reading data** backs up the selected reader and the shared book records. Restore it while that reader is selected.
+
+## Build
+
+Use Android SDK Platform 36, JDK 17 or later, Git, Node.js, npm, and PowerShell 7. **Prepare-Assets** fetches pinned Foliate code and the locked browser dependencies. Generated browser assets stay local to the build.
+
+On Windows:
+
+```powershell
+pwsh -NoProfile -File scripts/Prepare-Assets.ps1
+.\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+On Linux or macOS with the same tools:
+
+```sh
+pwsh -NoProfile -File scripts/Prepare-Assets.ps1
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+Use a disposable emulator for the debug APK and instrumented tests. The debug APK has its own signing key. Use the published installer for updates to an existing signed installation.
+
+## License
+
+CinderLiber's original code, documentation, and artwork are released under the [MIT License](LICENSE). Third-party components retain their own licenses. The asset preparation step includes the upstream notices with the bundled libraries.
