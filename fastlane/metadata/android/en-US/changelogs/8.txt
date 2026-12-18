@@ -1,0 +1,1 @@
+Switch between reader profiles on one shared shelf. Each reader keeps separate bookmarks, highlights, favorites and reading progress. Existing reading data opens under My reading.

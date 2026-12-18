@@ -1,0 +1,1 @@
+Cambia de perfil en una biblioteca compartida. Cada lector tiene sus propios marcadores, resaltados, favoritos y posición de lectura. Los datos de lectura anteriores aparecen en My reading.

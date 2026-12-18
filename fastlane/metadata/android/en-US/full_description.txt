@@ -1,0 +1,5 @@
+CinderLiber is an Android reader for your own DRM-free EPUB and PDF books. Import books from Android Files and read offline with bookmarks, highlights and notes.
+
+Share one library with multiple readers. Switch profiles to keep each reader’s place, marks and favorites separate. Adjust the typeface, text size, theme and layout, or keep the original page layout in a PDF.
+
+You can browse an HTTPS OPDS catalog or optionally sync reading data with a Nextcloud server you choose. A private server or catalog can be reached through an existing Android VPN. Local reading works without an account or a network connection.

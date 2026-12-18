@@ -1,0 +1,1 @@
+Read EPUB and PDF books offline, organize a library, save marks and optionally sync reading data with your own Nextcloud server.

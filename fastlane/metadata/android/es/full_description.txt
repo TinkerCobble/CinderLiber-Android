@@ -1,0 +1,5 @@
+CinderLiber es un lector para Android de libros EPUB y PDF sin DRM. Importa tus libros desde Archivos de Android y lee sin conexión con marcadores, resaltados y notas.
+
+Comparte una biblioteca entre varios lectores. Cambia de perfil para conservar por separado la posición de lectura, las marcas y los favoritos de cada persona. Ajusta la tipografía, el tamaño del texto, el tema y el diseño, o conserva el diseño original de las páginas de un PDF.
+
+Puedes explorar un catálogo OPDS por HTTPS o sincronizar tus datos de lectura con un servidor Nextcloud de tu elección. Si el servidor o catálogo es privado, puedes acceder mediante una VPN de Android ya configurada. Para leer en el dispositivo no necesitas una cuenta ni conexión a Internet.
