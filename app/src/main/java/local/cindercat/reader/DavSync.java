@@ -149,6 +149,15 @@ final class DavSync {
                         }
                     }
                 }
+                boolean foldersRefreshed = true;
+                if (names.contains("folders.json")) {
+                    try (Response response = session.request("GET", "folders.json", null, null)) {
+                        require(response, 200);
+                        library.saveFolders(new JSONObject(body(response, MAX_STATE)));
+                    } catch (IOException | JSONException error) {
+                        foldersRefreshed = false;
+                    }
+                }
                 if (config.optBoolean("upload")) {
                     JSONArray books = library.list().getJSONArray("books");
                     for (int i = 0; i < books.length(); i++) {
@@ -162,7 +171,8 @@ final class DavSync {
                         }
                     }
                 }
-                secrets.status("Synced with Nextcloud.");
+                secrets.status(foldersRefreshed ? "Synced with Nextcloud."
+                    : "Reading data synced. Showing the last available shelves.");
             } catch (Exception error) {
                 secrets.status(error instanceof IOException ? error.getMessage() : "Nextcloud sync could not finish.");
                 throw error;

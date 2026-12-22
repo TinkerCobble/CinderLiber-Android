@@ -26,14 +26,20 @@
         <button id="import" class="primary">＋ Import</button>
       </div>
       <button id="switch-reader" class="quiet reader-switch" disabled>
-        <span>Switch reader</span><strong id="reader-name">My reading</strong>
+        <span>Welcome</span><strong id="reader-name">My reading</strong>
       </button>
+      <div id="library-views" class="library-views" aria-label="Library view" hidden>
+        <button id="browse-folders" class="quiet">Shelves</button>
+        <button id="browse-books" class="quiet">All books</button>
+      </div>
       <section id="resume" class="resume" hidden></section>
       <div class="library-tools" id="library-tools" hidden>
         <input id="filter" type="search" placeholder="Search books" aria-label="Search books">
-        <button id="shelf" class="quiet">All books</button>
+        <button id="shelf" class="quiet">Filter</button>
         <button id="view-mode" class="icon" aria-label="Toggle list or grid">▦</button>
       </div>
+      <nav id="folder-nav" class="folder-nav" aria-label="Current shelf" hidden></nav>
+      <section id="folders" class="folder-list" aria-label="Book shelves" hidden></section>
       <section id="books" aria-label="Books"></section>
       <section class="empty" id="empty" hidden>
         <div class="book-emblem" aria-hidden="true"><span></span><span></span></div>
@@ -47,10 +53,12 @@
       <button id="back" class="icon" aria-label="Back to library">‹</button>
       <span id="read-title"></span>
       <button id="bookmark" class="icon" aria-label="Add bookmark">♧</button>
+      <button id="auto-scroll-open" aria-controls="auto-scroll" aria-expanded="false">Scroll</button>
       <button id="appearance" class="icon" aria-label="Reading appearance">Aa</button>
     </header>
     <div id="reader"></div>
     <div id="selection-actions" hidden>
+      <button id="define-selection">Define</button>
       <button id="make-highlight">Highlight</button>
       <button id="make-note">Note</button>
       <button id="copy-selection">Copy</button>
@@ -61,6 +69,14 @@
         <button id="navigation">Contents</button><button id="annotations">Marks</button><button id="search">Find</button><button id="audio">Listen</button><button id="reader-more" aria-label="More reading actions">···</button>
       </div>
     </footer>
+    <div id="auto-scroll" role="group" aria-label="Auto-scroll" hidden>
+      <button id="auto-scroll-play">Start</button>
+      <button id="auto-scroll-slower" aria-label="Slower auto-scroll">−</button>
+      <input id="auto-scroll-speed" type="range" min="25" max="400" step="25" value="100" aria-label="Auto-scroll speed">
+      <output id="auto-scroll-rate" for="auto-scroll-speed">1×</output>
+      <button id="auto-scroll-faster" aria-label="Faster auto-scroll">+</button>
+      <button id="auto-scroll-close" aria-label="Stop and close auto-scroll">×</button>
+    </div>
   </main>
   <dialog id="sheet">
     <div class="sheet-header"><h2 id="sheet-title"></h2><button class="icon" id="sheet-close" aria-label="Close">×</button></div>

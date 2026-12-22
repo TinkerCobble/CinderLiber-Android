@@ -1,0 +1,2 @@
+Adjust auto-scroll while you read. Tap Scroll for a speed slider, slower and faster buttons, and a pause control. CinderLiber remembers each reader’s speed on the device.
+Select a word and tap Define to use the bundled English dictionary offline.

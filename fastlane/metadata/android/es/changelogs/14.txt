@@ -1,0 +1,2 @@
+Ajusta el desplazamiento automático mientras lees. Pulsa Desplazar para cambiar la velocidad o pausar. CinderLiber recuerda la velocidad de cada lector en el dispositivo.
+Selecciona una palabra y pulsa Definir para consultar el diccionario de inglés sin conexión.

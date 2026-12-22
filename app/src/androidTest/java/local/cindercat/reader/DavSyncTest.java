@@ -9,6 +9,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.*;
 import okhttp3.tls.HandshakeCertificates;
 import okhttp3.tls.HeldCertificate;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -104,6 +105,32 @@ public final class DavSyncTest {
             assertTrue(a.value(MARK_A).getBoolean("deleted"));
             assertEquals(.68, a.value(PROGRESS).getDouble("fraction"), .001);
             assertEquals("bookmark", b.value(MARK_B).getString("type"));
+
+            files.put("folders.json", new JSONObject().put("version", 1)
+                .put("paths", new JSONObject().put(book, new JSONArray()
+                    .put(new JSONArray().put("Reference").put("Chemistry"))
+                    .put(new JSONArray().put("Favorites").put("Science"))))
+                .toString().getBytes(StandardCharsets.UTF_8));
+            syncPhone.sync();
+            syncTablet.sync();
+            assertEquals(2, a.list().getJSONObject("folders").getJSONArray(book).length());
+            assertEquals("Chemistry", b.list().getJSONObject("folders").getJSONArray(book).getJSONArray(0).getString(1));
+            assertTrue(a.bookFile(book).exists());
+            assertTrue(b.bookFile(book).exists());
+            assertEquals(.68, a.value(PROGRESS).getDouble("fraction"), .001);
+
+            files.put("folders.json", new JSONObject().put("version", 1)
+                .put("paths", new JSONObject().put(book, new JSONArray().put(new JSONArray().put("Study").put("Chemistry"))))
+                .toString().getBytes(StandardCharsets.UTF_8));
+            syncTablet.sync();
+            assertEquals("Study", new Library(tablet).list().getJSONObject("folders").getJSONArray(book).getJSONArray(0).getString(0));
+            files.put("folders.json", "{broken".getBytes(StandardCharsets.UTF_8));
+            syncTablet.sync();
+            files.remove("folders.json");
+            syncTablet.sync();
+            assertEquals("Study", b.list().getJSONObject("folders").getJSONArray(book).getJSONArray(0).getString(0));
+            assertEquals(.68, b.value(PROGRESS).getDouble("fraction"), .001);
+            assertTrue(b.bookFile(book).exists());
 
             a.readers.addAndSelect("Reader One");
             String first = a.readers.active();

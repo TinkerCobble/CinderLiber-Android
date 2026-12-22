@@ -1,0 +1,4 @@
+<resources>
+    <string name="define_word">Define</string>
+    <string name="select_word_to_define">Select a word in a book to define it.</string>
+</resources>

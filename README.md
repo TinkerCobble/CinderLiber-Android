@@ -26,7 +26,7 @@ Use Android 8 or later with Android System WebView 133 or later. The reader show
 3. Connect each Android device to the same Nextcloud account. Use a pairing file if your administrator supplies one. Once paired, import the same book file on both devices. You can also enable **Also upload book files** on the device that has the book, then download it from the other device's shelf.
 4. To test the connection, add a bookmark to a sample book, tap **Sync now**, and check **Marks** on the other device. The app checks for changes as it comes into the foreground and schedules background attempts when Android permits network jobs.
 
-In **Reading tools**, turn on **Auto-scroll** or choose **Read without controls**. Tap **Listen** to read the visible passage or selected text with an installed offline Android voice.
+Tap the page, then **Scroll** and **Start** to move through a book hands-free. Change speed with the slider or the **−** and **+** buttons while the book moves. **Pause** keeps your place, and **×** stops and closes the controls. Each reader's speed is remembered on that device. Tap **Listen** to read the visible passage or selected text with an installed offline Android voice.
 
 Nextcloud uses the established **CinderCat Reader** folder so earlier installations and CinderLiber can read the same sync data. Position, bookmarks, highlights, notes, notebook entries, and book details participate in sync. File uploads are opt-in. The reading-data export covers library records, marks, and reading positions. Keep copies of the books themselves with your normal file backup.
 
@@ -36,14 +36,19 @@ On the Library screen, tap **Switch reader**, enter a name, and tap **Add reader
 
 On another device paired to the same Nextcloud account, use **Sync now** and then choose the same reader from **Switch reader**. Readers are available offline once loaded. Anyone using that shared connection can select any of its readers. For separate access permissions, use separate Nextcloud accounts. **Export reading data** backs up the selected reader and the shared book records. Restore it while that reader is selected.
 
+## Define a word offline
+
+Long-press a word and choose **Define** in Android’s text menu or the reader’s selection controls. The bundled English dictionary uses Open English Wordnet 2026. [Dictionary license](app/src/main/assets/wordnet-LICENSE.md)
+
 ## Build
 
-Use Android SDK Platform 36, JDK 17 or later, Git, Node.js, npm, and PowerShell 7. **Prepare-Assets** fetches pinned Foliate code and the locked browser dependencies. Generated browser assets stay local to the build.
+Use Android SDK Platform 36, JDK 17 or later, Git, Node.js, npm, PowerShell 7, and Python 3.11 or newer. **Prepare-Assets** fetches pinned Foliate code and locked browser dependencies. **Prepare-WordNet** checks the pinned dictionary archive before generating the bundled database. Run it again after `gradle clean`.
 
 On Windows:
 
 ```powershell
 pwsh -NoProfile -File scripts/Prepare-Assets.ps1
+python scripts/Prepare-WordNet.py
 .\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
@@ -51,6 +56,7 @@ On Linux or macOS with the same tools:
 
 ```sh
 pwsh -NoProfile -File scripts/Prepare-Assets.ps1
+python3 scripts/Prepare-WordNet.py
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 

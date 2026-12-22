@@ -18,6 +18,7 @@ final class Library {
     private final Context context;
     private final File files;
     private final AtomicFile state;
+    private final AtomicFile folders;
     private final String author;
     final ReaderProfiles readers;
 
@@ -26,6 +27,7 @@ final class Library {
         files = new File(this.context.getFilesDir(), "books");
         files.mkdirs();
         state = new AtomicFile(new File(this.context.getFilesDir(), "reader.json"));
+        folders = new AtomicFile(new File(this.context.getFilesDir(), "library-folders.json"));
         readers = new ReaderProfiles(this.context);
         synchronized (LOCK) {
             var p = this.context.getSharedPreferences("device", 0);
@@ -178,7 +180,49 @@ final class Library {
             }
         }
         return new JSONObject().put("books", books).put("reading", reading)
+            .put("folders", readFolders())
             .put("reader", reader).put("readers", readers.choices());
+    }
+
+    private JSONObject readFolders() throws Exception {
+        synchronized (LOCK) {
+            if (!folders.getBaseFile().exists()) return new JSONObject();
+            return new JSONObject(new String(folders.readFully(), java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    void saveFolders(JSONObject manifest) throws Exception {
+        JSONObject paths = manifest.optJSONObject("paths");
+        if (manifest.optInt("version") != 1 || paths == null) throw new IOException("Invalid Nextcloud folder list.");
+        for (var keys = paths.keys(); keys.hasNext();) {
+            String id = keys.next();
+            JSONArray locations = paths.optJSONArray(id);
+            if (!HASH.matcher(id).matches() || locations == null || locations.length() == 0)
+                throw new IOException("Invalid book in the Nextcloud folder list.");
+            for (int i = 0; i < locations.length(); i++) {
+                JSONArray path = locations.optJSONArray(i);
+                if (path == null || path.length() > 20) throw new IOException("Invalid Nextcloud folder path.");
+                for (int j = 0; j < path.length(); j++) {
+                    Object part = path.get(j);
+                    if (!(part instanceof String name) || name.isBlank() || name.length() > 255
+                            || name.equals(".") || name.equals("..") || name.indexOf('/') >= 0
+                            || name.indexOf('\\') >= 0 || name.indexOf(0) >= 0)
+                        throw new IOException("Invalid Nextcloud folder name.");
+                }
+            }
+        }
+        synchronized (LOCK) {
+            byte[] data = paths.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (folders.getBaseFile().exists() && Arrays.equals(folders.readFully(), data)) return;
+            FileOutputStream out = folders.startWrite();
+            try {
+                out.write(data);
+                folders.finishWrite(out);
+            } catch (IOException error) {
+                folders.failWrite(out);
+                throw error;
+            }
+        }
     }
 
     JSONObject importBook(Uri uri) throws Exception {

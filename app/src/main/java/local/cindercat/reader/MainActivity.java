@@ -3,6 +3,7 @@ package local.cindercat.reader;
 import android.app.Activity;
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
@@ -28,6 +29,7 @@ public final class MainActivity extends Activity {
     private final ScheduledExecutorService loginWorker = Executors.newSingleThreadScheduledExecutor();
     private WebView web;
     private Library library;
+    private WordNet wordNet;
     private SecretStore secrets;
     private DavSync dav;
     private ReaderFonts fonts;
@@ -41,15 +43,24 @@ public final class MainActivity extends Activity {
     private TextToSpeech tts;
     private Uri incoming;
     private Object systemBack;
+    private final int defineSelectionId = View.generateViewId();
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         library = new Library(this);
+        wordNet = new WordNet(this);
         secrets = new SecretStore(this);
         dav = new DavSync(this);
         fonts = new ReaderFonts(this);
         incoming = Intent.ACTION_VIEW.equals(getIntent().getAction()) ? getIntent().getData() : null;
-        FrameLayout container = new FrameLayout(this);
+        FrameLayout container = new FrameLayout(this) {
+            @Override public ActionMode startActionModeForChild(View child, ActionMode.Callback callback, int type) {
+                if (child == web && type == ActionMode.TYPE_FLOATING && callback instanceof ActionMode.Callback2 nativeSelection) {
+                    callback = withDefinition(nativeSelection);
+                }
+                return super.startActionModeForChild(child, callback, type);
+            }
+        };
         container.setBackgroundColor(getColor(R.color.brand_ash));
         container.setOnApplyWindowInsetsListener((view, insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -126,6 +137,43 @@ public final class MainActivity extends Activity {
         web.loadUrl(ORIGIN + "/assets/index.html");
     }
 
+    private ActionMode.Callback2 withDefinition(ActionMode.Callback2 selection) {
+        return new ActionMode.Callback2() {
+            private boolean addDefinition(Menu menu) {
+                if (menu.size() == 0 || menu.findItem(defineSelectionId) != null) return false;
+                menu.add(Menu.NONE, defineSelectionId, 1, R.string.define_word)
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+                return true;
+            }
+
+            @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                boolean available = selection.onCreateActionMode(mode, menu);
+                if (available) addDefinition(menu);
+                return available;
+            }
+
+            @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                boolean changed = selection.onPrepareActionMode(mode, menu);
+                return addDefinition(menu) || changed;
+            }
+
+            @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                if (item.getItemId() != defineSelectionId) return selection.onActionItemClicked(mode, item);
+                web.evaluateJavascript("window.defineSelectedWord?.()", result -> {
+                    if ("true".equals(result)) mode.finish();
+                    else showError(getString(R.string.select_word_to_define));
+                });
+                return true;
+            }
+
+            @Override public void onDestroyActionMode(ActionMode mode) { selection.onDestroyActionMode(mode); }
+
+            @Override public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+                selection.onGetContentRect(mode, view, outRect);
+            }
+        };
+    }
+
     private boolean webViewIsSupported() {
         var provider = WebViewCompat.getCurrentWebViewPackage(this);
         if (provider == null || provider.versionName == null) return false;
@@ -162,6 +210,7 @@ public final class MainActivity extends Activity {
                 });
             }
             case "library" -> work(storage, id, reply, library::list);
+            case "define" -> work(storage, id, reply, () -> wordNet.lookup(args.getString("term")));
             case "addReader" -> work(storage, id, reply, () -> {
                 library.readers.addAndSelect(args.getString("name"));
                 if (secrets.get() != null) SyncJob.pending(this);
@@ -467,14 +516,13 @@ public final class MainActivity extends Activity {
 
     @SuppressLint("GestureBackNavigation") // API 26 through 32 dispatch Back through this callback.
     @Override public void onBackPressed() {
-        if (android.os.Build.VERSION.SDK_INT < 33) handleBack();
-        else super.onBackPressed();
+        handleBack();
     }
 
     private void handleBack() {
         if (web == null) { leaveReader(); return; }
         web.evaluateJavascript("window.goBackInReader?.()", handled -> {
-            if (!"true".equals(handled)) leaveReader();
+            if ("false".equals(handled) && !isFinishing() && !isDestroyed()) leaveReader();
         });
     }
 

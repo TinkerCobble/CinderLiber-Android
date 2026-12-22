@@ -16,15 +16,18 @@ const button = (text, run, css = 'option') => {
   return node;
 };
 const awaiting = new Map();
+const sheetHistory = [];
 let serial = 0, toastTimer, saveTimer, syncTimer, readingStart = 0;
 let chromeTimer, pushTimer, syncInFlight, lastSyncAttempt = 0;
 let books = [], records = {}, connection = {}, current = null, auto = false, speaking = false;
+let folderPaths = {}, folderPath = [], unfiled = false;
 let preference = {}, shelfMode = 'All books', listeningNote = null;
 let bookPreferences = {};
 let installedFonts = [];
-let footnoteView, footnoteHome, openGeneration = 0;
+let footnoteView, footnoteHome, openGeneration = 0, openingBook = 0;
 let dictionary = {};
 let readerId = DEFAULT_READER, readers = [{ id: DEFAULT_READER, name: 'My reading' }], switchingReader = false;
+let leavingBook = false;
 try { preference = JSON.parse(localStorage.getItem('preferences')) || {}; } catch {}
 
 function host(action, data = {}) {
@@ -64,7 +67,14 @@ function notice(message) {
 }
 
 function openSheet(title, ...content) {
+  if ($('sheet').open && $('sheet-title').textContent !== title) {
+    sheetHistory.push({ title: $('sheet-title').textContent, content: [...$('sheet-body').childNodes], scroll: $('sheet').scrollTop });
+  }
+  showSheet(title, ...content);
+}
+function showSheet(title, ...content) {
   clearTimeout(chromeTimer);
+  if (auto) setAutoScroll(false);
   if (current && chromeHidden()) setChromeHidden(false);
   if (footnoteView) {
     footnoteView.remove();
@@ -75,9 +85,20 @@ function openSheet(title, ...content) {
   $('sheet-status').hidden = true;
   $('sheet-body').replaceChildren(...content);
   if (!$('sheet').open) $('sheet').showModal();
+  $('sheet').scrollTop = 0;
 }
-function closeSheet() { if ($('sheet').open) $('sheet').close(); }
+function closeSheet() {
+  sheetHistory.length = 0;
+  if ($('sheet').open) $('sheet').close();
+}
+function backInSheet() {
+  const previous = sheetHistory.pop();
+  if (!previous) { closeSheet(); return; }
+  showSheet(previous.title, ...previous.content);
+  $('sheet').scrollTop = previous.scroll;
+}
 $('sheet-close').onclick = closeSheet;
+$('sheet').addEventListener('cancel', event => { event.preventDefault(); backInSheet(); });
 $('sheet').addEventListener('close', () => {
   if (footnoteView) {
     footnoteView.remove();
@@ -111,6 +132,7 @@ function pill(text, choices, selected, choose) {
 function update(library) {
   if (!library || (library.reader || DEFAULT_READER) !== readerId) return;
   books = library.books;
+  folderPaths = library.folders || {};
   records = library.reading;
   readers = library.readers || readers;
   $('reader-name').textContent = readers.find(reader => reader.id === readerId)?.name || 'My reading';
@@ -136,7 +158,7 @@ async function chooseReader(action, args) {
   try {
     const library = await host(action, args);
     shelfMode = 'All books';
-    $('shelf').textContent = shelfMode;
+    $('shelf').textContent = 'Filter';
     $('filter').value = '';
     closeSheet();
     loadReader(library);
@@ -155,7 +177,7 @@ function readerPanel() {
   name.onkeydown = event => {
     if (event.key === 'Enter') add.click();
   };
-  openSheet('Switch reader',
+  openSheet('Welcome',
     create('p', 'Readers share the same books. Each reader keeps their own marks and reading position.'),
     ...readers.map(reader => {
       const selected = reader.id === readerId;
@@ -198,28 +220,116 @@ function cover(book) {
   }
   return icon;
 }
+function bookPaths(book) {
+  return folderPaths[book.id] || [];
+}
+function pathStartsWith(path, prefix) {
+  return prefix.every((name, index) => path[index] === name);
+}
+function showFolder(path, isUnfiled = false) {
+  folderPath = path;
+  unfiled = isUnfiled;
+  renderLibrary();
+  $('library').scrollTop = 0;
+}
+function renderFolders(matching, browsing) {
+  const navigation = $('folder-nav');
+  const folders = $('folders');
+  navigation.replaceChildren();
+  folders.replaceChildren();
+  navigation.hidden = true;
+  folders.hidden = true;
+  if (!browsing) return matching;
+
+  while (folderPath.length && !books.some(book => bookPaths(book).some(path => pathStartsWith(path, folderPath)))) {
+    folderPath = folderPath.slice(0, -1);
+  }
+  if (folderPath.length || unfiled) {
+    navigation.hidden = false;
+    navigation.append(button('Shelves', () => showFolder([]), 'quiet'));
+    folderPath.forEach((name, index) => {
+      const separator = create('span', '›');
+      separator.setAttribute('aria-hidden', 'true');
+      navigation.append(separator);
+      if (index < folderPath.length - 1) {
+        navigation.append(button(name, () => showFolder(folderPath.slice(0, index + 1)), 'quiet'));
+      } else {
+        const currentFolder = create('span', name);
+        currentFolder.setAttribute('aria-current', 'location');
+        navigation.append(currentFolder);
+      }
+    });
+    if (unfiled) {
+      const currentFolder = create('span', 'Unfiled');
+      currentFolder.setAttribute('aria-current', 'location');
+      navigation.append(currentFolder);
+    }
+  }
+
+  const children = new Map();
+  const direct = [];
+  const uncategorized = [];
+  for (const book of matching) {
+    const paths = bookPaths(book);
+    if (!paths.length) uncategorized.push(book);
+    if (unfiled) continue;
+    if (paths.some(path => path.length === folderPath.length && pathStartsWith(path, folderPath))) direct.push(book);
+    for (const path of paths) {
+      if (path.length <= folderPath.length || !pathStartsWith(path, folderPath)) continue;
+      const name = path[folderPath.length];
+      if (!children.has(name)) children.set(name, new Set());
+      children.get(name).add(book.id);
+    }
+  }
+  if (unfiled) return uncategorized;
+
+  const appendFolder = (name, count, open) => {
+    const row = button('', open, 'quiet folder-row');
+    const arrow = create('span', '›');
+    arrow.setAttribute('aria-hidden', 'true');
+    row.append(create('strong', name), create('span', count + (count === 1 ? ' book' : ' books'), 'folder-count'), arrow);
+    folders.append(row);
+  };
+  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  for (const name of [...children.keys()].sort(byName.compare)) {
+    const path = [...folderPath, name];
+    appendFolder(name, children.get(name).size, () => showFolder(path));
+  }
+  if (!folderPath.length && uncategorized.length) {
+    appendFolder('Unfiled', uncategorized.length, () => showFolder([], true));
+  }
+  folders.hidden = !folders.childElementCount;
+  return direct;
+}
 function renderLibrary() {
   const query = $('filter').value.trim().toLocaleLowerCase();
+  const hasFolders = books.some(book => bookPaths(book).some(path => path.length));
+  const folderView = hasFolders && localStorage.getItem('library-view') !== 'books';
+  $('library-views').hidden = !hasFolders;
+  $('browse-folders').setAttribute('aria-pressed', String(folderView));
+  $('browse-books').setAttribute('aria-pressed', String(!folderView));
   const ordered = [...books].sort((a,b) => (positionOf(b.id).readAt || b.added || 0) - (positionOf(a.id).readAt || a.added || 0));
   const latest = !query && ordered.find(book => book.local && positionOf(book.id).readAt);
   const resume = $('resume');
-  resume.hidden = !latest || shelfMode !== 'All books';
+  resume.hidden = !latest || folderView || shelfMode !== 'All books';
   resume.replaceChildren();
   if (latest) {
     const control = button('', () => openBook(latest), '');
     control.append(create('p', 'Continue reading'), create('h2', latest.title), create('p', [latest.author, progressText(latest.id).replace(/^ · /, '')].filter(Boolean).join(' · ')));
     resume.append(cover(latest), control, create('span', '›', 'resume-arrow'));
   }
-  const list = ordered.filter(book =>
+  const matching = ordered.filter(book =>
     (shelfMode === 'All books' || (shelfMode === 'Favorites' && shelfDetails(book).favorite) ||
      (shelfMode === 'Finished' && (shelfDetails(book).finished || positionOf(book.id).fraction >= .995)) ||
      (shelfMode.startsWith('#') && (book.tags || []).includes(shelfMode.slice(1)))) &&
-    (!query || [book.title, book.author, book.format, ...(book.tags || [])].some(value => String(value || '').toLocaleLowerCase().includes(query))));
+    (!query || [book.title, book.filename, book.author, book.format, ...(book.tags || []),
+      ...bookPaths(book).map(path => path.join(' / '))].some(value => String(value || '').toLocaleLowerCase().includes(query))));
+  const list = renderFolders(matching, folderView && !query);
   const grid = $('books');
   grid.className = localStorage.getItem('layout') === 'list' ? 'list' : '';
   grid.replaceChildren();
   $('library-tools').hidden = books.length === 0;
-  $('empty').hidden = list.length !== 0;
+  $('empty').hidden = list.length !== 0 || !$('folders').hidden;
   $('empty').querySelector('h2').textContent = books.length ? 'No matching books' : 'Make yourself a shelf';
   $('empty').querySelector('p').textContent = books.length ? 'Try another search or shelf.' : 'Import a book to get started.';
   for (const book of list) {
@@ -229,6 +339,14 @@ function renderLibrary() {
     grid.append(node);
   }
 }
+$('browse-folders').onclick = () => {
+  localStorage.setItem('library-view', 'folders');
+  showFolder([]);
+};
+$('browse-books').onclick = () => {
+  localStorage.setItem('library-view', 'books');
+  showFolder([]);
+};
 $('filter').oninput = renderLibrary;
 $('view-mode').onclick = () => {
   localStorage.setItem('layout', localStorage.getItem('layout') === 'list' ? 'grid' : 'list');
@@ -236,8 +354,8 @@ $('view-mode').onclick = () => {
 };
 $('shelf').onclick = () => {
   const tags = new Set(books.flatMap(book => book.tags || []));
-  openSheet('Shelves', ...['All books','Favorites','Finished', ...[...tags].sort().map(x => '#' + x)].map(name =>
-    button(name, () => { shelfMode = name; $('shelf').textContent = name; closeSheet(); renderLibrary(); })));
+  openSheet('Filter books', ...['All books','Favorites','Finished', ...[...tags].sort().map(x => '#' + x)].map(name =>
+    button(name, () => { shelfMode = name; $('shelf').textContent = name === 'All books' ? 'Filter' : name; closeSheet(); renderLibrary(); })));
 };
 $('import').onclick = () => Promise.resolve(host('pick')).then(result => {
   if (!result) return;
@@ -304,11 +422,14 @@ const reading = new ReadingView($('reader'), {
   },
 });
 function chromeHidden() { return $('read').classList.contains('immersive'); }
+function syncReaderChrome() {
+  host('readerChrome', { hidden: chromeHidden(), keepAwake: Boolean(current && (auto || reading.prefs.keepAwake)) }).catch(() => {});
+}
 function setChromeHidden(hidden) {
   clearTimeout(chromeTimer);
   $('read').classList.toggle('immersive', hidden);
   for (const bar of $('read').querySelectorAll('.read-head, .read-foot')) bar.inert = hidden;
-  host('readerChrome', { hidden, keepAwake: Boolean(current && reading.prefs.keepAwake) }).catch(() => {});
+  syncReaderChrome();
 }
 function scheduleChrome(delay = 1200) {
   if (!current || !reading.prefs.hideChrome || chromeHidden() || $('sheet').open || reading.selection) return;
@@ -319,21 +440,74 @@ function scheduleChrome(delay = 1200) {
 }
 function preferencesFor(id) { return { ...defaultPrefs, ...preference, ...bookPreferences[id] }; }
 
+const scrollSpeed = $('auto-scroll-speed');
+function updateAutoScrollSpeed() {
+  const speed = scrollSpeed.valueAsNumber;
+  reading.autoSpeed = speed;
+  const rate = (speed / 100) + '×';
+  $('auto-scroll-rate').value = rate;
+  scrollSpeed.setAttribute('aria-valuetext', (speed / 100) + ' times normal speed');
+  $('auto-scroll-slower').disabled = speed === Number(scrollSpeed.min);
+  $('auto-scroll-faster').disabled = speed === Number(scrollSpeed.max);
+}
+function saveAutoScrollSpeed() {
+  updateAutoScrollSpeed();
+  localStorage.setItem(readerStorage('autoScrollSpeed'), scrollSpeed.value);
+}
+function setAutoScroll(active) {
+  auto = reading.auto(active, () => {
+    setAutoScroll(false);
+    notice('End of book.');
+  });
+  $('auto-scroll-play').textContent = auto ? 'Pause' : 'Start';
+  syncReaderChrome();
+}
+function showAutoScroll() {
+  closeSheet();
+  scrollSpeed.value = localStorage.getItem(readerStorage('autoScrollSpeed')) ?? '100';
+  updateAutoScrollSpeed();
+  $('auto-scroll').hidden = false;
+  $('read').classList.add('auto-scroll-open');
+  $('auto-scroll-open').setAttribute('aria-expanded', 'true');
+}
+function closeAutoScroll() {
+  if (auto) setAutoScroll(false);
+  $('auto-scroll').hidden = true;
+  $('read').classList.remove('auto-scroll-open');
+  $('auto-scroll-open').setAttribute('aria-expanded', 'false');
+}
+$('auto-scroll-open').onclick = () => $('auto-scroll').hidden ? showAutoScroll() : closeAutoScroll();
+$('auto-scroll-close').onclick = () => {
+  closeAutoScroll();
+  if (!chromeHidden()) $('auto-scroll-open').focus();
+};
+$('auto-scroll-play').onclick = () => setAutoScroll(!auto);
+scrollSpeed.oninput = updateAutoScrollSpeed;
+scrollSpeed.onchange = saveAutoScrollSpeed;
+$('auto-scroll-slower').onclick = () => { scrollSpeed.stepDown(); saveAutoScrollSpeed(); };
+$('auto-scroll-faster').onclick = () => { scrollSpeed.stepUp(); saveAutoScrollSpeed(); };
+
 async function openBook(book) {
   if (!book || switchingReader) return;
   const generation = ++openGeneration;
-  if (connection.configured) {
-    await Promise.race([refreshSync(), new Promise(resolve => setTimeout(resolve, 1600))]);
-    if (generation !== openGeneration) return;
-    book = books.find(item => item.id === book.id) || book;
-  }
-  if (!book.local) {
-    notice('Downloading book…');
-    update(await host('download', { id: book.id }));
-    if (generation !== openGeneration) return;
-    book = books.find(item => item.id === book.id);
+  openingBook = generation;
+  try {
+    if (connection.configured) {
+      await Promise.race([refreshSync(), new Promise(resolve => setTimeout(resolve, 1600))]);
+      if (generation !== openGeneration) return;
+      book = books.find(item => item.id === book.id) || book;
+    }
+    if (!book.local) {
+      notice('Downloading book…');
+      update(await host('download', { id: book.id }));
+      if (generation !== openGeneration) return;
+      book = books.find(item => item.id === book.id);
+    }
+  } finally {
+    if (openingBook === generation) openingBook = 0;
   }
   closeSheet();
+  closeAutoScroll();
   current = book;
   $('library').hidden = true;
   $('read').hidden = false;
@@ -364,28 +538,40 @@ async function openBook(book) {
   }
 }
 async function leaveBook(save = true) {
-  ++openGeneration;
-  if (save) {
-    seconds();
-    await persistPosition();
+  if (leavingBook) return;
+  leavingBook = true;
+  try {
+    ++openGeneration;
+    closeAutoScroll();
+    if (save) {
+      seconds();
+      await persistPosition();
+    }
+    reading.close();
+    current = null;
+    setChromeHidden(false);
+    if (speaking) await stopSpeech();
+    readingStart = 0;
+    closeSheet();
+    $('read').hidden = true;
+    $('library').hidden = false;
+    renderLibrary();
+    refreshSync(true);
+  } finally {
+    leavingBook = false;
   }
-  reading.close();
-  current = null;
-  setChromeHidden(false);
-  auto = false;
-  if (speaking) await stopSpeech();
-  readingStart = 0;
-  closeSheet();
-  $('read').hidden = true;
-  $('library').hidden = false;
-  renderLibrary();
-  refreshSync(true);
 }
 $('back').onclick = () => leaveBook().catch(error => notice(error.message));
 window.goBackInReader = () => {
-  if ($('sheet').open) closeSheet();
-  else if (current && chromeHidden()) setChromeHidden(false);
+  if ($('sheet').open) backInSheet();
+  else if (current && reading.selection) reading.clearSelection();
+  else if (current && !$('auto-scroll').hidden) closeAutoScroll();
   else if (current) leaveBook().catch(error => notice(error.message));
+  else if (leavingBook) return true;
+  else if (openingBook) { ++openGeneration; openingBook = 0; }
+  else if ($('filter').value) { $('filter').value = ''; $('filter').blur(); renderLibrary(); }
+  else if (shelfMode !== 'All books') { shelfMode = 'All books'; $('shelf').textContent = 'Filter'; renderLibrary(); }
+  else if (unfiled || folderPath.length) showFolder(folderPath.slice(0, -1));
   else return false;
   return true;
 };
@@ -565,6 +751,35 @@ $('copy-selection').onclick = async () => {
     reading.clearSelection();
   }
 };
+function defineSelectedWord() {
+  const selected = reading.selection;
+  const term = selected?.selection?.toString().trim();
+  if (!current || !term) return false;
+  if (term.length > 96) {
+    notice('Select a word or short phrase to define.');
+    return true;
+  }
+  const loading = create('p', 'Looking up “' + term + '”…');
+  openSheet('Define', loading);
+  reading.clearSelection();
+  const stillOpen = () => $('sheet').open && loading.parentNode === $('sheet-body');
+  host('define', { term }).then(entries => {
+    if (!stillOpen()) return;
+    const result = create('dl', undefined, 'definitions');
+    for (const entry of entries) {
+      result.append(create('dt', [entry.word, entry.part].filter(Boolean).join(' · ')), create('dd', entry.definition));
+    }
+    showSheet('Define', create('h3', term),
+      entries.length ? result : create('p', 'No entry in the offline dictionary.'),
+      create('small', 'Open English Wordnet 2026, derived from Princeton WordNet · CC BY 4.0'));
+  }).catch(error => {
+    if (stillOpen()) showSheet('Define', create('p', error.message));
+  });
+  return true;
+}
+window.defineSelectedWord = defineSelectedWord;
+$('define-selection').onpointerdown = event => event.preventDefault();
+$('define-selection').onclick = defineSelectedWord;
 function markEditor(mark) {
   const textarea = create('textarea');
   textarea.value = mark.note || '';
@@ -660,12 +875,7 @@ $('reader-more').onclick = () => {
   const mins = Math.floor((dictionary[current.id] || 0) / 60);
   openSheet('Reading tools',
     button('Read without controls', () => { closeSheet(); setChromeHidden(true); }),
-    button(auto ? 'Stop auto-scroll' : 'Start auto-scroll', () => {
-      auto = !auto;
-      reading.auto(auto, () => { auto = false; notice('End of book.'); });
-      closeSheet();
-      notice(auto ? 'Auto-scroll on. Tap the page and open Reading tools to stop.' : 'Auto-scroll off.');
-    }),
+    button('Auto-scroll', showAutoScroll),
     button('Notebook', bookNotebook),
     button('Book details', bookDetails),
     button(shelfDetails(current).favorite ? 'Remove from favorites' : 'Add to favorites', async () => {
@@ -713,6 +923,7 @@ function scheduleRefresh() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && current) {
+    if (auto) setAutoScroll(false);
     seconds();
     readingStart = 0;
     persistPosition().catch(() => {});
@@ -864,9 +1075,12 @@ function catalogHome() {
 }
 async function catalogBrowse(url) {
   if (!url) return;
-  openSheet('Book catalogs', create('p', 'Opening catalog…'));
+  const loading = create('p', 'Opening catalog…');
+  openSheet('Opening catalog…', loading);
+  const stillLoading = () => $('sheet').open && loading.parentNode === $('sheet-body');
   try {
     const page = await host('catalog', { url });
+    if (!stillLoading()) return;
     const items = page.items.map(item => button(item.title, async () => {
       if (item.navigation) return catalogBrowse(item.href);
       openSheet(item.title, create('p', new URL(item.href).hostname),
@@ -875,9 +1089,9 @@ async function catalogBrowse(url) {
           const result = await host('catalogDownload', item);
           update(result.library);
           await openBook(books.find(book => book.id === result.id));
-        }, 'primary'), button('Back to catalog', () => catalogBrowse(url)));
+        }, 'primary'), button('Back to catalog', backInSheet));
     }));
-    openSheet(page.title,
+    showSheet(page.title,
       button('Catalog addresses', catalogHome),
       button('Save catalog', () => {
         localStorage.setItem('catalogs', JSON.stringify([...bookmarksForCatalog().filter(item => item.url !== page.url), { url: page.url, title: page.title }]));
@@ -885,7 +1099,7 @@ async function catalogBrowse(url) {
       }), ...(items.length ? items : [create('p', 'This page has no compatible books or subcatalogs.')]),
       ...(page.next ? [button('Next page', () => catalogBrowse(page.next))] : []));
   } catch (error) {
-    openSheet('Book catalogs', create('p', error.message), button('Back to catalog addresses', catalogHome));
+    if (stillLoading()) showSheet('Book catalogs', create('p', error.message), button('Back', backInSheet));
   }
 }
 $('catalog').onclick = catalogHome;

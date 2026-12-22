@@ -6,8 +6,8 @@ android {
         applicationId = 'local.cindercat.reader'
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = '0.1.7'
+        versionCode = 14
+        versionName = '0.1.13'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {
@@ -17,6 +17,14 @@ android {
     }
     buildTypes {
         release { vcsInfo.include = false }
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/wordnet/assets').get().asFile)
+}
+tasks.named('preBuild') {
+    doFirst {
+        if (!layout.buildDirectory.file('generated/wordnet/assets/wordnet-2026.db').get().asFile.isFile()) {
+            throw new GradleException('Build the bundled dictionary first with scripts/Prepare-WordNet.py.')
+        }
     }
 }
 dependencies {

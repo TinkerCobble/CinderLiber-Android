@@ -13,7 +13,7 @@ const themes = {
 };
 export const defaultPrefs = {
   theme: 'paper', size: 19, family: 'serif', spacing: 1.65, margin: 22, flow: 'scroll',
-  speed: 30, speech: 100, align: 'original', columns: 'auto', paper: '', text: '',
+  speech: 100, align: 'original', columns: 'auto', paper: '', text: '',
   hideChrome: true, keepAwake: false, pdfMode: 'page', zoom: 'fit-width',
 };
 export const palette = { amber: '#efbc41', green: '#7cb985', rose: '#e188a0', blue: '#80a9ed' };
@@ -50,11 +50,12 @@ export class ReadingView {
   #book;
   #ready = false;
   #selectionTimer;
-  #autoTimer;
+  #autoFrame;
   #marks = new Map();
   #generation = 0;
   mode = 'book';
   prefs = { ...defaultPrefs };
+  autoSpeed = 100;
   selection = null;
   location = null;
   view = null;
@@ -248,27 +249,39 @@ export class ReadingView {
   }
 
   auto(active, finished) {
-    clearInterval(this.#autoTimer);
-    if (!active) return;
+    cancelAnimationFrame(this.#autoFrame);
+    const renderer = this.view?.renderer;
+    if (!active || !renderer || !this.#ready) return false;
     if (this.prefs.flow !== 'scroll') {
       this.prefs.flow = 'scroll';
       this.applyPreferences();
     }
-    let idle = 0, previous = this.location?.fraction;
-    this.#autoTimer = setInterval(() => {
-      if (!this.view) { clearInterval(this.#autoTimer); return; }
-      const current = this.location?.fraction;
-      if (current >= 0.999 && previous === current) idle++;
-      else idle = 0;
-      previous = current;
-      if (idle > 25) { clearInterval(this.#autoTimer); finished(); return; }
-      const renderer = this.view.renderer;
-      const pane = renderer.shadowRoot?.getElementById('container') || renderer;
-      const delta = Math.max(1, this.prefs.speed / 22);
-      if (pane.scrollHeight > pane.clientHeight + 2) Element.prototype.scrollBy.call(pane, 0, delta);
-      else if (pane.scrollWidth > pane.clientWidth + 2)
-        Element.prototype.scrollBy.call(pane, renderer.rtl ? -delta : delta, 0);
-    }, 33);
+    const pane = renderer.shadowRoot?.getElementById('container') || renderer;
+    let previous = performance.now(), remaining = 0, atEndSince = null;
+    const advance = now => {
+      const elapsed = Math.min(50, now - previous);
+      previous = now;
+      // Accumulate fractional pixels so very slow speeds still move on every display.
+      remaining += Math.max(0, elapsed) * 0.04 * this.autoSpeed / 100;
+      const delta = Math.floor(remaining);
+      remaining -= delta;
+      if (delta > 0) {
+        const horizontal = renderer.scrollProp === 'scrollLeft'
+          || (renderer.scrollProp == null && pane.scrollHeight <= pane.clientHeight + 2);
+        const backwards = renderer.scrollProp === 'scrollLeft' || renderer.rtl;
+        Element.prototype.scrollBy.call(pane, {
+          top: horizontal ? 0 : delta,
+          left: horizontal ? (backwards ? -delta : delta) : 0,
+          behavior: 'instant',
+        });
+      }
+      if (renderer.atEnd) atEndSince ??= now;
+      else atEndSince = null;
+      if (atEndSince !== null && now - atEndSince >= 900) finished();
+      else this.#autoFrame = requestAnimationFrame(advance);
+    };
+    this.#autoFrame = requestAnimationFrame(advance);
+    return true;
   }
 
   async cover() {
@@ -288,7 +301,7 @@ export class ReadingView {
 
   close() {
     ++this.#generation;
-    clearInterval(this.#autoTimer);
+    cancelAnimationFrame(this.#autoFrame);
     clearTimeout(this.#selectionTimer);
     this.#ready = false;
     this.#marks.clear();

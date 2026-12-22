@@ -43,6 +43,15 @@ a{color:var(--ember)}
 .resume .resume-arrow{font-size:24px}
 .library-tools{display:flex;align-items:center;gap:8px;margin-bottom:18px}
 .library-tools input{flex:1}
+.library-views{display:flex;gap:8px;margin:0 0 16px}
+.library-views button[aria-pressed="true"]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+.folder-nav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:0 0 12px;overflow-wrap:anywhere}
+.folder-nav button{min-height:44px;padding:6px 9px;text-align:left;white-space:normal}
+.folder-nav [aria-current]{padding:6px 9px;font-weight:650}
+.folder-list{display:grid;gap:8px;margin-bottom:18px}
+.folder-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;text-align:left;padding:12px 14px;min-height:48px;white-space:normal}
+.folder-row :first-child{overflow-wrap:anywhere}
+.folder-count{color:var(--muted);font-size:.85em;white-space:nowrap}
 #books{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:17px}
 .book-card{position:relative;min-width:0;display:flex;flex-direction:column;text-align:left;padding:0;gap:7px;align-items:stretch;font-weight:500}
 .book-card .name{font:600 17px/1.13 var(--font);overflow-wrap:anywhere}
@@ -77,9 +86,22 @@ a{color:var(--ember)}
 #read.immersive .read-head{transform:translateY(-101%);pointer-events:none}
 #read.immersive .read-foot{transform:translateY(101%);pointer-events:none}
 #read.immersive #selection-actions{bottom:12px}
+#auto-scroll-open{min-width:48px;padding-inline:7px;font-size:13px}
+#auto-scroll-open[aria-expanded=true]{background:color-mix(in srgb,var(--readink) 12%,transparent)}
+#auto-scroll{position:absolute;z-index:3;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,560px);height:56px;display:flex;align-items:center;gap:4px;padding:5px;background:var(--reading);border-top:1px solid color-mix(in srgb,var(--readink) 22%,transparent);box-shadow:0 -2px 10px #0002}
+#auto-scroll button{min-width:44px;padding:4px;font-size:19px}
+#auto-scroll button:active{background:color-mix(in srgb,var(--readink) 12%,transparent)}
+#auto-scroll #auto-scroll-play{min-width:68px;font-size:13px;background:var(--readink);color:var(--reading)}
+#auto-scroll-speed{flex:1;min-width:0;width:0;height:44px;accent-color:var(--readink)}
+#auto-scroll-rate{min-width:38px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+#read.auto-scroll-open #reader{bottom:56px}
+#read.auto-scroll-open .read-foot{visibility:hidden}
+#read.auto-scroll-open #selection-actions{bottom:62px}
 @media(prefers-reduced-motion:reduce){.read-head,.read-foot{transition:none}}
 #selection-actions{z-index:4;position:absolute;left:50%;transform:translateX(-50%);bottom:72px;display:flex;gap:1px;white-space:nowrap;background:var(--brand);color:#fffdf4;border-radius:14px;box-shadow:0 3px 15px #0003;padding:1px 4px}
 #selection-actions button{font-size:13px}
+.definitions dt{font-weight:600;margin-block-start:.85em}
+.definitions dd{margin:.25em 0 .65em;white-space:pre-line}
 #sheet{width:min(560px,100%);max-width:100%;margin:auto auto 0;max-height:min(85%,730px);border:1px solid var(--line);border-radius:22px 22px 0 0;padding:0;background:var(--surface);color:var(--ink);box-shadow:0 -8px 44px #0003}
 #sheet::backdrop{background:#150e0eaa}
 .sheet-header{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--surface);z-index:1;padding:13px 14px 9px 20px;border-bottom:1px solid var(--line)}
