@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.jar binary
+
+# Signed fixtures must keep the exact response bytes.
+app/src/test/resources/cinderliber/releases.json -text
+app/src/test/resources/cinderliber/releases.json.sig -text

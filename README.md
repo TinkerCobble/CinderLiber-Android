@@ -65,3 +65,7 @@ Use a disposable emulator for the debug APK and instrumented tests. The debug AP
 ## License
 
 CinderLiber's original code, documentation, and artwork are released under the [MIT License](LICENSE). Third-party components retain their own licenses. The asset preparation step includes the upstream notices with the bundled libraries.
+
+## App updates
+
+Tap the CinderLiber logo → App updates. Enable automatic updates when prompted or use the App updates dialog. With this option on, direct APK installs check the signed CinderCat Apps feed when you open the app, at most once every six hours after a successful check. Android 12 and later can install verified releases while the app is closed and the device is idle on an unmetered connection. Allow installs from this app once if Android asks. Android 8–11 requires approval for each update. Use Check now for an immediate check or turn off automatic checks. Store installations use the store's updates. Checks send no library content or identifiers.

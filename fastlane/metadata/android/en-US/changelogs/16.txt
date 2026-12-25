@@ -1,0 +1,1 @@
+CinderLiber now checks the signed CinderCat Apps feed for updates. Tap the logo and choose App updates to check now or change automatic updates. On Android 12 or later, allow installs from CinderLiber for background installation. Older Android versions ask you to confirm each update.

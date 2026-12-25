@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "revision": 1798234010,
+  "generatedAt": "2026-12-25T21:26:50Z",
+  "expiresAt": "2027-01-24T21:26:50Z",
+  "signingKeyId": "782412ada35e3aa05e1e7afe85fa8405bbd94782f0778e38d1cb61a618fcf11e",
+  "kind": "application",
+  "product": {
+    "id": "local.cindercat.reader",
+    "slug": "cinderliber",
+    "name": "CinderLiber",
+    "platforms": [
+      "android"
+    ],
+    "privacyPolicyUrl": "https://apps.cindercat.cc/cinderliber/#privacy",
+    "pageUrl": "https://apps.cindercat.cc/cinderliber/",
+    "feedUrl": "https://apps.cindercat.cc/cinderliber/releases.json"
+  },
+  "releases": [
+    {
+      "version": "0.1.14",
+      "versionCode": 15,
+      "publishedOn": "2026-12-25",
+      "channel": "stable",
+      "securityUpdate": false,
+      "status": "active",
+      "warnings": [],
+      "changelog": [
+        "Add a title or choose a library book in the separate Reading List for each reader.",
+        "Tap Start to see books In Progress. Check a title off to move it to Completed or uncheck to move it back."
+      ],
+      "artifacts": [
+        {
+          "kind": "installer",
+          "filename": "cinderliber-0.1.14-code15.apk",
+          "url": "https://apps.cindercat.cc/cinderliber/downloads/cinderliber-0.1.14-code15.apk",
+          "bytes": 13506697,
+          "sha256": "176d05c3cc75242742c9065c2762b14393da83426630916c950778eb3d8ab313",
+          "platform": {
+            "system": "android",
+            "minimumOs": "Android 8.0 (API 26)",
+            "architectures": [
+              "universal"
+            ]
+          },
+          "applicationId": "local.cindercat.reader",
+          "signingCertificateSha256": "119eed6ea252d6bc4914225653549a7016666c3dd10cb1bb7dafa549b1ddc744"
+        }
+      ]
+    },
+    {
+      "version": "0.1.13",
+      "versionCode": 14,
+      "publishedOn": "2026-12-21",
+      "channel": "stable",
+      "securityUpdate": false,
+      "status": "active",
+      "warnings": [],
+      "changelog": [
+        "Tap Scroll in a book for a speed slider, slower and faster buttons, and pause.",
+        "Saved auto-scroll speed is remembered separately for each reader on the device."
+      ],
+      "artifacts": [
+        {
+          "kind": "installer",
+          "filename": "cinderliber-0.1.13-code14.apk",
+          "url": "https://apps.cindercat.cc/cinderliber/downloads/cinderliber-0.1.13-code14.apk",
+          "bytes": 13502601,
+          "sha256": "286a8beda64f4238c71b839e7b1e692baedd087acf902ecaf0ab55410fcd631f",
+          "platform": {
+            "system": "android",
+            "minimumOs": "Android 8.0 (API 26)",
+            "architectures": [
+              "universal"
+            ]
+          },
+          "applicationId": "local.cindercat.reader",
+          "signingCertificateSha256": "119eed6ea252d6bc4914225653549a7016666c3dd10cb1bb7dafa549b1ddc744"
+        }
+      ]
+    },
+    {
+      "version": "0.1.12",
+      "versionCode": 13,
+      "publishedOn": "2026-12-21",
+      "channel": "stable",
+      "securityUpdate": false,
+      "status": "active",
+      "warnings": [],
+      "changelog": [
+        "Select a word in a book and choose Define for an offline definition from Open English Wordnet.",
+        "Includes Android Back navigation through books, shelves and reading panels."
+      ],
+      "artifacts": [
+        {
+          "kind": "installer",
+          "filename": "cinderliber-0.1.12-code13.apk",
+          "url": "https://apps.cindercat.cc/cinderliber/downloads/cinderliber-0.1.12-code13.apk",
+          "bytes": 13576528,
+          "sha256": "327166700c60eba763c83f93370ddbe92682cdc32b01bfd64dfe705e2b033211",
+          "platform": {
+            "system": "android",
+            "minimumOs": "Android 8.0 (API 26)",
+            "architectures": [
+              "universal"
+            ]
+          },
+          "applicationId": "local.cindercat.reader",
+          "signingCertificateSha256": "119eed6ea252d6bc4914225653549a7016666c3dd10cb1bb7dafa549b1ddc744"
+        }
+      ]
+    },
+    {
+      "version": "0.1.6",
+      "versionCode": 7,
+      "publishedOn": "2026-12-11",
+      "channel": "stable",
+      "securityUpdate": false,
+      "status": "active",
+      "warnings": [],
+      "changelog": [
+        "First public Android release for local EPUB and PDF reading, library organization and reading customization.",
+        "Includes bookmarks, highlights, reading-data export and optional private Nextcloud sync."
+      ],
+      "artifacts": [
+        {
+          "kind": "installer",
+          "filename": "cinderliber-0.1.6-code7.apk",
+          "url": "https://apps.cindercat.cc/cinderliber/downloads/cinderliber-0.1.6-code7.apk",
+          "bytes": 6244557,
+          "sha256": "a3890066f980b3f43a8edeae0d855293968d7d8b9c0ad6a678c0759d68a2a6de",
+          "platform": {
+            "system": "android",
+            "minimumOs": "Android 8.0 (API 26)",
+            "architectures": [
+              "universal"
+            ]
+          },
+          "applicationId": "local.cindercat.reader",
+          "signingCertificateSha256": "119eed6ea252d6bc4914225653549a7016666c3dd10cb1bb7dafa549b1ddc744"
+        }
+      ]
+    }
+  ]
+}

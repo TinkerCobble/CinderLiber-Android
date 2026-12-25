@@ -1,0 +1,1 @@
+CinderLiber busca actualizaciones firmadas de CinderCat Apps. Pulsa el logotipo y elige las actualizaciones de la aplicación. En Android 12 o posterior, permite las instalaciones desde CinderLiber para actualizar en segundo plano. Las versiones anteriores requieren confirmación.

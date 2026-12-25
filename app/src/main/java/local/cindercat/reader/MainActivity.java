@@ -1,6 +1,8 @@
 package local.cindercat.reader;
 
 import android.app.Activity;
+import local.cindercat.reader.update.AutoUpdateJob;
+import local.cindercat.reader.update.UpdateSettings;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.graphics.Rect;
@@ -44,6 +46,28 @@ public final class MainActivity extends Activity {
     private Uri incoming;
     private Object systemBack;
     private final int defineSelectionId = View.generateViewId();
+
+    private final UpdateSettings updates = new UpdateSettings(this, () -> {});
+
+    @Override protected void onStart() {
+        super.onStart();
+        AutoUpdateJob.foreground(true);
+    }
+
+    @Override protected void onPause() {
+        updates.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updates.onResume();
+    }
+
+    @Override protected void onStop() {
+        AutoUpdateJob.foreground(false);
+        super.onStop();
+    }
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -258,6 +282,10 @@ public final class MainActivity extends Activity {
                 if (args.optBoolean("keepAwake")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 setReaderChrome(args.optBoolean("hidden"));
+                deliver(reply, id, null, null);
+            }
+            case "appUpdates" -> {
+                updates.open();
                 deliver(reply, id, null, null);
             }
             case "openBrandWebsite" -> {

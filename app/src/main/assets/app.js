@@ -1163,6 +1163,7 @@ $('about').onclick = () => {
   openSheet('About ' + APP_NAME, identity,
     create('p', 'Read freely. Ignite your curiosity.', 'about-tagline'),
     create('p', 'A private, independent e-reader and personal digital library supporting PDF and EPUB files.'),
+    button('App updates', () => host('appUpdates')),
     button('How to use CinderLiber', readerHelp),
     button('cindercat.cc', () => host('openBrandWebsite')));
 };
