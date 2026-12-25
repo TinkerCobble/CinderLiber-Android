@@ -1,0 +1,1 @@
+Cada lector tiene su propia lista de lectura. Añade un título o elige un libro de la biblioteca, marca los que estás leyendo y pasa los que termines a Completados.

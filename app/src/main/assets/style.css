@@ -43,7 +43,13 @@ a{color:var(--ember)}
 .resume .resume-arrow{font-size:24px}
 .library-tools{display:flex;align-items:center;gap:8px;margin-bottom:18px}
 .library-tools input{flex:1}
-.library-views{display:flex;gap:8px;margin:0 0 16px}
+.library-views{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
+.library-views button{padding-inline:9px}
+#reading-list h2{margin:24px 0 10px}
+.reading-row{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:8px 0}
+.reading-row input{width:23px;height:23px;flex:none;accent-color:var(--ember)}
+.reading-row .reading-title{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere;padding:8px 0;font:600 18px var(--font)}
+.reading-row small{display:block;color:var(--muted);font:13px system-ui;margin-top:4px}
 .library-views button[aria-pressed="true"]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
 .folder-nav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:0 0 12px;overflow-wrap:anywhere}
 .folder-nav button{min-height:44px;padding:6px 9px;text-align:left;white-space:normal}

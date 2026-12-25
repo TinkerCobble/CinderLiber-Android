@@ -121,7 +121,7 @@ final class Library {
     }
 
     private static boolean valid(String key) {
-        return key.matches("(book|progress|notebook|shelf):[a-f0-9]{64}|mark:[a-f0-9]{64}:[a-f0-9-]{36}");
+        return key.matches("(book|progress|notebook|shelf):[a-f0-9]{64}|list:[a-f0-9-]{36}|mark:[a-f0-9]{64}:[a-f0-9-]{36}");
     }
 
     static boolean namedKey(String key) {

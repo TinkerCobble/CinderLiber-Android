@@ -301,11 +301,117 @@ function renderFolders(matching, browsing) {
   folders.hidden = !folders.childElementCount;
   return direct;
 }
+let showingList = false;
+const listStates = ['Want to Read', 'In Progress', 'Completed'];
+
+function listEntries() {
+  return Object.entries(records).filter(([key, entry]) => key.startsWith('list:') && !entry.deleted);
+}
+
+async function saveEntry(key, entry) {
+  await host('record', { key, value: entry, reader: readerId });
+  records[key] = entry;
+  queueForegroundSync();
+  closeSheet();
+  renderLibrary();
+  notice(entry.deleted ? 'Removed from reading list' : entry.title + ' · ' + entry.status);
+}
+
+function addToList() {
+  const [titleRow, title] = field('Title');
+  const [authorRow, author] = field('Author (optional)');
+  title.maxLength = author.maxLength = 300;
+  const choices = create('div');
+  const normalize = text => (text || '').trim().toLocaleLowerCase();
+  function matches() {
+    choices.replaceChildren();
+    const query = normalize(title.value);
+    if (!query) return;
+    for (const book of books.filter(b => normalize(b.title).includes(query)).slice(0, 8)) {
+      choices.append(button([book.title, book.author].filter(Boolean).join(' · '), () => add(book)));
+    }
+  }
+  async function add(book) {
+    const name = (book?.title || title.value).trim();
+    const by = (book?.author || author.value).trim();
+    if (!name) { title.focus(); return notice('Enter a book title.'); }
+    const existing = listEntries().find(([, item]) => book && item.bookId === book.id ||
+      normalize(item.title) === normalize(name) && (!by || !item.author || normalize(item.author) === normalize(by)));
+    if (existing) return editEntry(...existing);
+    await saveEntry('list:' + crypto.randomUUID(), {
+      title: name, author: by, bookId: book?.id, status: listStates[0], added: Date.now()
+    });
+  }
+  title.oninput = matches;
+  openSheet('Add to reading list', titleRow, authorRow,
+    button('Add to Want to Read', () => add(), 'primary'), choices);
+}
+
+function editEntry(key, entry) {
+  const book = books.find(item => item.id === entry.bookId);
+  openSheet(entry.title,
+    ...(book ? [button('Open book', () => { closeSheet(); return openBook(book); })] : []),
+    ...listStates.map(status => button(status, () => saveEntry(key, { ...entry, status }),
+      status === entry.status ? 'primary' : 'option')),
+    button('Remove from reading list', () => saveEntry(key, { ...entry, deleted: true })));
+}
+
+function renderReadingList() {
+  const panel = $('reading-list');
+  panel.replaceChildren(button('＋ Add book', addToList, 'primary'));
+  const entries = listEntries().sort((a,b) => b[1].added - a[1].added);
+  for (const status of listStates) {
+    const group = entries.filter(([, entry]) => entry.status === status);
+    panel.append(create('h2', status + ' (' + group.length + ')'));
+    for (const [key, entry] of group) {
+      const row = create('div', undefined, 'reading-row');
+      const check = create('input');
+      check.type = 'checkbox';
+      check.checked = status === 'Completed';
+      check.setAttribute('aria-label', 'Completed: ' + entry.title);
+      check.onchange = async () => {
+        check.disabled = true;
+        const next = check.checked ? 'Completed' : entry.previous || 'In Progress';
+        try {
+          await saveEntry(key, { ...entry, status: next, previous: status });
+        } catch (error) {
+          check.checked = !check.checked;
+          check.disabled = false;
+          notice(error.message);
+        }
+      };
+      const title = button(entry.title, () => editEntry(key, entry), 'reading-title');
+      if (entry.author) title.append(create('small', entry.author));
+      row.append(check, title);
+      if (status === 'Want to Read') {
+        row.append(button('Start', () => saveEntry(key, { ...entry, status: 'In Progress' }), 'quiet'));
+      }
+      panel.append(row);
+    }
+  }
+}
+
+$('browse-list').onclick = () => {
+  showingList = true;
+  renderLibrary();
+  $('library').scrollTop = 0;
+};
+
 function renderLibrary() {
   const query = $('filter').value.trim().toLocaleLowerCase();
   const hasFolders = books.some(book => bookPaths(book).some(path => path.length));
   const folderView = hasFolders && localStorage.getItem('library-view') !== 'books';
-  $('library-views').hidden = !hasFolders;
+  $('library-views').hidden = false;
+  $('browse-folders').hidden = !hasFolders;
+  $('browse-list').setAttribute('aria-pressed', String(showingList));
+  $('reading-list').hidden = !showingList;
+  $('library-content').hidden = showingList;
+  if (showingList) {
+    $('browse-folders').setAttribute('aria-pressed', 'false');
+    $('browse-books').setAttribute('aria-pressed', 'false');
+    renderReadingList();
+    return;
+  }
   $('browse-folders').setAttribute('aria-pressed', String(folderView));
   $('browse-books').setAttribute('aria-pressed', String(!folderView));
   const ordered = [...books].sort((a,b) => (positionOf(b.id).readAt || b.added || 0) - (positionOf(a.id).readAt || a.added || 0));
@@ -340,10 +446,12 @@ function renderLibrary() {
   }
 }
 $('browse-folders').onclick = () => {
+  showingList = false;
   localStorage.setItem('library-view', 'folders');
   showFolder([]);
 };
 $('browse-books').onclick = () => {
+  showingList = false;
   localStorage.setItem('library-view', 'books');
   showFolder([]);
 };
@@ -569,6 +677,7 @@ window.goBackInReader = () => {
   else if (current) leaveBook().catch(error => notice(error.message));
   else if (leavingBook) return true;
   else if (openingBook) { ++openGeneration; openingBook = 0; }
+  else if (showingList) { showingList = false; renderLibrary(); }
   else if ($('filter').value) { $('filter').value = ''; $('filter').blur(); renderLibrary(); }
   else if (shelfMode !== 'All books') { shelfMode = 'All books'; $('shelf').textContent = 'Filter'; renderLibrary(); }
   else if (unfiled || folderPath.length) showFolder(folderPath.slice(0, -1));
