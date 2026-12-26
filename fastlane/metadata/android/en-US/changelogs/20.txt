@@ -1,0 +1,1 @@
+Tap an In Progress or Completed title to see your reading dates, daily pace, reading time and bookmarks. Edit missing dates for older books. Reflowable books use estimated pages.

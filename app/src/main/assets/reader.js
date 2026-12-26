@@ -92,6 +92,14 @@ export class ReadingView {
       const info = event.detail;
       const raw = info.cfi || info.value || '';
       this.location = { cfi: typeof raw === 'string' ? raw : '', fraction: Math.max(0, Math.min(1, Number(info.fraction) || 0)), chapter: info.tocItem?.label || '', mode: this.mode };
+      // Section indexes are physical pages only for fixed-layout PDFs.
+      const physical = this.mode === 'pdf-page';
+      const units = physical ? info.section : info.location;
+      if (Number.isInteger(units?.current) && units.total > 0) {
+        this.location.page = Math.min(units.current + 1, units.total);
+        this.location.total = units.total;
+        this.location.unit = physical ? 'page' : 'estimate';
+      }
       this.#callbacks.position(this.location, this.#ready);
     });
     view.addEventListener('load', ({ detail }) => {

@@ -1,3 +1,4 @@
+import { localDay, formatDay, countVisit, withDates, readingSummary } from './reading-stats.js';
 import { ReadingView, defaultPrefs, palette, themeColors } from './reader.js';
 
 const $ = id => document.getElementById(id);
@@ -390,6 +391,8 @@ function listEntries() {
 }
 
 async function saveEntry(key, entry) {
+  const prior = records[key] || listEntries().find(([id]) => id === key)?.[1];
+  entry = withDates(entry, prior, entry.bookId ? positionOf(entry.bookId) : {});
   if (records[key] || entry.status !== listStates[0]) entry.manual = true;
   await host('record', { key, value: entry, reader: readerId });
   records[key] = entry;
@@ -429,9 +432,66 @@ function addToList() {
     button('Add to Want to Read', () => add(), 'primary'), choices);
 }
 
+function editReadingDates(key, entry, position) {
+  const finished = entry.status === listStates[2];
+  const [startRow, start] = field('Started', entry.startedOn || position.startedOn || '', 'date');
+  const [finishRow, finish] = field('Finished', entry.finishedOn || '', 'date');
+  start.max = finish.max = localDay();
+  const message = create('p', '', 'stats-message');
+  message.setAttribute('role', 'alert');
+  openSheet('Reading dates', startRow, ...(finished ? [finishRow] : []), message,
+    button('Save dates', async () => {
+      if (!start.checkValidity() || (finished && !finish.checkValidity())) {
+        message.textContent = 'Choose a date up to today.';
+        return;
+      }
+      if (finished && start.value && finish.value && finish.value < start.value) {
+        message.textContent = 'The finish date must be on or after the start date.';
+        return;
+      }
+      await saveEntry(key, { ...entry, startedOn: start.value || undefined,
+        finishedOn: finished && finish.value || undefined });
+    }, 'primary'));
+}
+
+function readingStats(key, entry, book) {
+  const position = entry.bookId ? positionOf(entry.bookId) : {};
+  const marks = entry.bookId ? marksFor(entry.bookId) : [];
+  const time = entry.bookId ? dictionary[entry.bookId] : 0;
+  const section = create('section', undefined, 'book-stats');
+  const done = entry.status === listStates[2];
+  const percent = done ? 100 : Math.min(99, Math.round((position.fraction || 0) * 100));
+  const header = create('div', undefined, 'stats-heading');
+  header.append(create('strong', entry.status), create('span', done || position.readAt ? percent + '%' : ''));
+  section.append(header);
+  if (done || position.readAt) {
+    const bar = create('progress');
+    bar.max = 100;
+    bar.value = percent;
+    bar.setAttribute('aria-label', 'Reading progress');
+    section.append(bar);
+  }
+  const list = create('dl');
+  for (const [label, value] of readingSummary(entry, position, marks, time)) {
+    list.append(create('dt', label), create('dd', value));
+  }
+  section.append(list);
+  const stats = position.activity;
+  if (stats) {
+    const detail = stats.unit === 'estimate' ? 'Page counts use estimated reading locations. ' : '';
+    section.append(create('p', detail + 'Since ' + formatDay(stats.since) +
+      ', each page counts once per day after 3 seconds in view. Skipped pages don’t count.'));
+  } else {
+    section.append(create('p', book ? 'Page counts start as you read with this update.' :
+      'This list entry has no linked book. You can enter your reading dates below.'));
+  }
+  return [section, button('Edit reading dates', () => editReadingDates(key, entry, position))];
+}
+
 function editEntry(key, entry) {
   const book = books.find(item => item.id === entry.bookId);
   openSheet(entry.title,
+    ...(entry.status === listStates[0] ? [] : readingStats(key, entry, book)),
     ...(book ? [button('Open book', () => { closeSheet(); return openBook(book); })] : []),
     ...listStates.map(status => button(status, () => saveEntry(key, { ...entry, status }),
       status === entry.status ? 'primary' : 'option')),
@@ -572,21 +632,25 @@ async function saveBook(book, fields) {
   if (current?.id === book.id) current = next;
   renderLibrary();
 }
-function persistPosition(reopened = false) {
+function persistPosition(reopened = false, bookmarked = false) {
+  creditVisit();
   clearTimeout(saveTimer);
   if (!current || !reading.location) return Promise.resolve();
   const key = 'progress:' + current.id;
   const previous = records[key];
   const next = reading.location;
   // A restored page or a cover preview alone isn't evidence of reading.
-  const started = !!previous?.started || reachedChapter(next) ||
+  const started = bookmarked || !!previous?.started || reachedChapter(next) ||
     (previous?.firstCfi && previous.firstCfi !== next.cfi &&
       next.fraction > previous.firstFraction && (!next.chapter || !/^(cover|title page|copyright|contents|table of contents|dedication|acknowledgments|preface|introduction|foreword|prologue)\b/i.test(next.chapter) && next.fraction > previous.firstFraction + .02) && next.fraction < .99);
   const firstCfi = previous?.firstCfi || next.cfi;
   const firstFraction = previous?.firstFraction ?? next.fraction;
-  if (!reopened && previous && !!previous.started === !!started && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
+  const startedOn = previous?.startedOn || (started && !previous?.started &&
+    (!previous?.readAt || bookmarked || previous.cfi !== next.cfi) ? localDay() : undefined);
+  if (!reopened && !previous?.needsSave && previous && !!previous.started === !!started && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
       (!previous.mode || previous.mode === next.mode)) return Promise.resolve();
-  return saveRecord(key, { ...reading.location, started: !!started, firstCfi, firstFraction, readAt: Date.now() });
+  return saveRecord(key, { ...reading.location, started: !!started, startedOn,
+    activity: previous?.activity, firstCfi, firstFraction, readAt: Date.now() });
 }
 function seconds() {
   if (current && readingStart) {
@@ -596,8 +660,26 @@ function seconds() {
     readingStart = Date.now();
   }
 }
+let visit = null;
+
+function beginVisit(location) {
+  if (!current || !location || document.hidden) return;
+  if (visit?.id === current.id && visit.page === location.page && visit.unit === location.unit &&
+      visit.total === location.total) return;
+  visit = { id: current.id, page: location.page, total: location.total, unit: location.unit, at: Date.now() };
+}
+function creditVisit() {
+  if (!visit || visit.id !== current?.id || !visit.page || Date.now() - visit.at < 3000) return;
+  const key = 'progress:' + current.id;
+  const position = records[key] || {};
+  const activity = countVisit(position.activity, visit, localDay(visit.at));
+  if (activity !== position.activity) records[key] = { ...position, activity, needsSave: true };
+}
+
 const reading = new ReadingView($('reader'), {
   position(info, ready) {
+    creditVisit();
+    if (ready) beginVisit(info);
     updateRibbon(info);
     $('seek').value = String(Math.round(info.fraction * 1000));
     $('progress').textContent = Math.round(info.fraction * 100) + '%';
@@ -712,6 +794,7 @@ async function openBook(book) {
     catch (error) { notice(error.message); }
     if (generation !== openGeneration) return;
   }
+  visit = null;
   current = book;
   updateRibbon(null);
   $('library').hidden = true;
@@ -725,6 +808,7 @@ async function openBook(book) {
   try {
     const metadata = await reading.open(book, positionOf(book.id), preferencesFor(book.id), marksFor(book.id));
     if (generation !== openGeneration || !metadata) return;
+    beginVisit(reading.location);
     if (positionOf(book.id).readAt || marksFor(book.id).some(mark => mark.type === 'bookmark') ||
         listEntries().some(([, entry]) => entry.bookId === book.id && entry.status === listStates[1])) {
       await persistPosition(true);
@@ -761,6 +845,7 @@ async function leaveBook(save = true) {
       await persistPosition();
     }
     reading.close();
+    visit = null;
     current = null;
     setChromeHidden(false);
     if (speaking) await stopSpeech();
@@ -1004,6 +1089,8 @@ async function commitMark(mark) {
   }
   records[key] = mark;
   refreshMarks();
+  if (mark.type === 'bookmark' && !mark.deleted && !positionOf(book.id).started)
+    await persistPosition(false, true);
 }
 $('bookmark').onclick = async () => {
   if (!reading.location || $('bookmark').disabled) return;
@@ -1203,7 +1290,9 @@ document.addEventListener('visibilitychange', () => {
     seconds();
     readingStart = 0;
     persistPosition().catch(() => {});
+    visit = null;
   } else if (!document.hidden) {
+    if (current) beginVisit(reading.location);
     if (current) readingStart = Date.now();
 
   }
