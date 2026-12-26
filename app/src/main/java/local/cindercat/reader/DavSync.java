@@ -179,7 +179,12 @@ final class DavSync {
                             continue;
                         }
                         if (queue != null && queue.has(id)) {
-                            copies.put(id, new JSONObject().put("filename", book.optString("filename", book.optString("title") + "." + book.getString("format")))
+                            String title = book.optString("title").trim();
+                            String author = book.optString("author").trim();
+                            String format = book.getString("format");
+                            String filename = title.isEmpty() ? book.optString("filename", "Book." + format)
+                                : title + (author.isEmpty() ? "" : " (" + author + ")") + "." + format;
+                            copies.put(id, new JSONObject().put("filename", filename)
                                 .put("format", book.getString("format")).put("bytes", library.bookFile(id).length()));
                         } else if (!config.optBoolean("upload")) continue;
                         if (names.contains(name)) continue;

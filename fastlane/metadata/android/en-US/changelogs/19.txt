@@ -1,1 +1,1 @@
-Reading List titles use title case with the author on a separate line. In Progress puts your most recently read book first, including when you reopen it on the same page.
+Titles appear in title case above the author, without repeating the byline. The most recently read book appears first in In Progress. New archive copies use Title (Author) when a byline is available.

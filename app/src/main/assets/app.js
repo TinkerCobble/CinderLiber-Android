@@ -131,7 +131,7 @@ function pill(text, choices, selected, choose) {
 
 function update(library) {
   if (!library || (library.reader || DEFAULT_READER) !== readerId) return;
-  books = library.books;
+  books = library.books.map(book => bookLabel(book));
   folderPaths = library.folders || {};
   records = library.reading;
   readers = library.readers || readers;
@@ -315,9 +315,11 @@ function cleanBookText(value) {
 function listTitle(title, author) {
   let name = cleanBookText(title);
   const by = cleanBookText(author);
-  const same = (a,b) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+  const same = (a,b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) === 0;
   // Strip only a complete author credit separated from the title.
   if (by) {
+    const credit = name.match(/^(.+?)\s+\(([^()]+)\)$/u);
+    if (credit && same(credit[2], by)) name = credit[1];
     for (const separator of name.matchAll(/\s+[–—-]\s+|[–—:]\s*/gu)) {
       const left = name.slice(0, separator.index).trim();
       const right = name.slice(separator.index + separator[0].length).trim();
@@ -330,6 +332,8 @@ function listTitle(title, author) {
   return name.replace(/[\p{L}\p{M}\d]+(?:['’][\p{L}\p{M}\d]+)*/gu, (word, index) => {
     const lower = word.toLowerCase();
     if (/^i$/i.test(word)) return 'I';
+    if (/^(?:epub|pdf|html|xml|css|sql|isbn|diy|nasa|nato|adhd|bbc|fbi|cia|nyc|ny|nys|us|usb|pc|dvd|cd|ufo|ufos|sat|gmat|ged)$/i.test(word) && word === word.toUpperCase()) return word;
+    if (!uniform && /^\p{Lu}{2,4}$/u.test(word) && /\p{Lu}\p{Ll}/u.test(name)) return word;
     if (index && minor.test(lower) && !/[:.!?–—-]\s*$/.test(name.slice(0,index)) &&
         /[\p{L}\d]/u.test(name.slice(index + word.length))) return lower;
     if (!uniform && word !== word.toUpperCase() && /.\p{Lu}/u.test(word)) return word;
@@ -338,7 +342,14 @@ function listTitle(title, author) {
   });
 }
 function listAuthor(value) {
-  return cleanBookText(value).replace(/(^|[\s-])(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase());
+  const author = cleanBookText(value);
+  const text = author === author.toUpperCase() && /\p{Lu}{4}/u.test(author) ? author.toLowerCase() : author;
+  return text.replace(/(^|[\s-])(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase());
+}
+function bookLabel(book, metadata = {}) {
+  const title = cleanBookText(metadata.title) || book.title || book.filename?.replace(/\.[^.]+$/, '') || 'Untitled';
+  const author = listAuthor(metadata.author ?? book.author);
+  return { ...book, ...metadata, title: listTitle(title, author), author };
 }
 function listOrder([, a], [, b]) {
   const lastRead = item => item.bookId ? positionOf(item.bookId).readAt || 0 : 0;
@@ -370,9 +381,12 @@ function listEntries() {
         status: listStates[1], added: position.readAt || 0 }]);
     }
   }
-  return entries.map(([key, entry]) => [key, {
-    ...entry, title: listTitle(entry.title, entry.author), author: listAuthor(entry.author)
-  }]);
+  const linked = new Map(books.map(book => [book.id, book]));
+  return entries.map(([key, entry]) => {
+    const source = linked.get(entry.bookId);
+    const author = listAuthor(source?.author || entry.author);
+    return [key, { ...entry, title: listTitle(source?.title || entry.title, author), author }];
+  });
 }
 
 async function saveEntry(key, entry) {
@@ -549,11 +563,11 @@ async function saveRecord(key, value) {
 
 }
 async function saveBook(book, fields) {
-  const value = { ...book, ...fields };
+  const value = bookLabel(book, fields);
   delete value.local;
   delete value.id;
   await host('record', { key: 'book:' + book.id, value });
-  const next = { ...book, ...fields };
+  const next = bookLabel(book, fields);
   books = books.map(item => item.id === book.id ? next : item);
   if (current?.id === book.id) current = next;
   renderLibrary();
@@ -714,11 +728,14 @@ async function openBook(book) {
     if (positionOf(book.id).readAt || marksFor(book.id).some(mark => mark.type === 'bookmark') ||
         listEntries().some(([, entry]) => entry.bookId === book.id && entry.status === listStates[1])) {
       await persistPosition(true);
-      if (generation !== openGeneration || book !== current) return;
+      if (generation !== openGeneration || book.id !== current?.id) return;
     }
     setChromeHidden(false);
     scheduleChrome(2600);
-    $('read-title').textContent = metadata.title;
+    const label = bookLabel(book, { ...metadata, author: cleanBookText(metadata.author) || book.author });
+    metadata.title = label.title;
+    metadata.author = label.author;
+    $('read-title').textContent = label.title;
     if (metadata.title !== book.title || metadata.author !== (book.author || '') || !book.language) await saveBook(book, metadata);
     if (!book.cover) reading.cover().then(async jpeg => {
       if (jpeg) {
