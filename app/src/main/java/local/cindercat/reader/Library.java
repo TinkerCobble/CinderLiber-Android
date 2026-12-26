@@ -80,12 +80,27 @@ final class Library {
         put(ReaderProfiles.DEFAULT, key, value);
     }
 
-    void put(String reader, String key, JSONObject value) throws Exception {
+    JSONArray put(String reader, String key, JSONObject value) throws Exception {
         if (!valid(key) || value.toString().length() > 32_000) throw new IOException("Invalid reading record.");
         synchronized (LOCK) {
             JSONObject snapshot = read();
-            set(snapshot, storageKey(reader, key), value);
+            String target = storageKey(reader, key);
+            JSONArray removed = new JSONArray();
+            if (key.startsWith("mark:") && "bookmark".equals(value.optString("type")) && !value.optBoolean("deleted")) {
+                // Keep tombstones so the old position also disappears on the next sync.
+                String prefix = target.substring(0, target.lastIndexOf(':') + 1);
+                for (Iterator<String> it = snapshot.keys(); it.hasNext();) {
+                    String other = it.next();
+                    if (other.equals(target) || !other.startsWith(prefix)) continue;
+                    JSONObject prior = snapshot.getJSONObject(other).getJSONObject("value");
+                    if (prior.optBoolean("deleted") || !"bookmark".equals(prior.optString("type"))) continue;
+                    set(snapshot, other, new JSONObject(prior.toString()).put("deleted", true));
+                    removed.put(other.substring(other.lastIndexOf(':') + 1));
+                }
+            }
+            set(snapshot, target, value);
             write(snapshot);
+            return removed;
         }
     }
 

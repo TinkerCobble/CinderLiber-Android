@@ -41,6 +41,29 @@ public final class DavSyncTest {
         assertTrue(reading.has("progress:" + id));
     }
 
+    @Test public void movingBookmarkOnlyReplacesSameReadersBookmarkForThatBook() throws Exception {
+        var device = new Device(InstrumentationRegistry.getInstrumentation().getTargetContext());
+        var library = new Library(device);
+        String reader = java.util.UUID.randomUUID().toString();
+        String prefix = "mark:" + "a".repeat(64) + ":";
+        String old = prefix + java.util.UUID.randomUUID();
+        String other = old.replace("a".repeat(64), "b".repeat(64));
+        String note = prefix + java.util.UUID.randomUUID();
+        String next = prefix + java.util.UUID.randomUUID();
+        JSONObject mark = new JSONObject().put("type", "bookmark").put("cfi", "first");
+        library.put(reader, old, mark);
+        library.put(old, mark);
+        library.put(reader, other, mark);
+        library.put(reader, note, new JSONObject().put("type", "highlight").put("note", "keep"));
+        assertEquals(1, library.put(reader, next, new JSONObject().put("type", "bookmark").put("cfi", "second")).length());
+        JSONObject state = library.read();
+        String scope = "reader:" + reader + ":";
+        assertTrue(state.getJSONObject(scope + old).getJSONObject("value").getBoolean("deleted"));
+        for (String retained : new String[]{old, scope + other, scope + note, scope + next})
+            assertFalse(state.getJSONObject(retained).getJSONObject("value").optBoolean("deleted"));
+        assertEquals("keep", state.getJSONObject(scope + note).getJSONObject("value").getString("note"));
+    }
+
     @Test public void syncsIndependentMarksProgressDeletionAndVerifiedBookFiles() throws Exception {
         var parent = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Device phone = new Device(parent);

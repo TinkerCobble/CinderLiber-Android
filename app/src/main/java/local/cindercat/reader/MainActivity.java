@@ -248,9 +248,8 @@ public final class MainActivity extends Activity {
             case "fonts" -> work(storage, id, reply, fonts::list);
             case "importFont" -> openPicker(id, reply, IMPORT_FONT);
             case "record" -> work(storage, id, reply, () -> {
-                library.put(args.optString("reader", ReaderProfiles.DEFAULT), args.getString("key"), args.getJSONObject("value"));
+                return library.put(args.optString("reader", ReaderProfiles.DEFAULT), args.getString("key"), args.getJSONObject("value"));
 
-                return null;
             });
             case "cover" -> work(storage, id, reply, () -> {
                 library.saveCover(args.getString("id"), Base64.decode(args.getString("jpeg"), Base64.DEFAULT));

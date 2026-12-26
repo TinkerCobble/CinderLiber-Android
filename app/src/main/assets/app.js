@@ -879,8 +879,12 @@ function refreshMarks() {
 async function commitMark(mark) {
   const book = current;
   const key = 'mark:' + book.id + ':' + mark.id;
-  await host('record', { key, value: mark, reader: readerId });
+  const removed = await host('record', { key, value: mark, reader: readerId });
   if (book !== current) return;
+  for (const id of removed || []) {
+    const oldKey = 'mark:' + book.id + ':' + id;
+    records[oldKey] = { ...records[oldKey], deleted: true };
+  }
   records[key] = mark;
   refreshMarks();
 }
@@ -890,7 +894,7 @@ $('bookmark').onclick = async () => {
   const prior = bookmarkAt(location);
   $('bookmark').disabled = true;
   try {
-    await commitMark(prior ? { ...prior, deleted: true } : { id: crypto.randomUUID(), ...location, type: 'bookmark' });
+    await commitMark(prior ? { ...prior, deleted: true } : { ...location, id: '00000000-0000-4000-8000-000000000001', type: 'bookmark' });
     notice(prior ? 'Bookmark removed.' : 'Bookmark saved.');
   } catch (error) { notice(error.message); }
   finally { $('bookmark').disabled = false; }
