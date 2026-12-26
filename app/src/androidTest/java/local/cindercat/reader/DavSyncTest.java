@@ -26,6 +26,21 @@ public final class DavSyncTest {
     private static final String MARK_B = "mark:" + BOOK + ":22222222-2222-4222-8222-222222222222";
     private static final String PROGRESS = "progress:" + BOOK;
 
+    @Test public void deviceOnlyFiltersReadingForEveryProfile() throws Exception {
+        String id = "a".repeat(64);
+        String reader = "reader:" + java.util.UUID.randomUUID() + ":";
+        JSONObject records = new JSONObject().put("book:" + id, 1)
+            .put("progress:" + id, 2).put(reader + "mark:" + id + ":" + java.util.UUID.randomUUID(), 3)
+            .put(reader + "list:" + java.util.UUID.randomUUID(), 4);
+        JSONObject reading = new JSONObject(records.toString());
+        DavSync.filterReading(records, false);
+        DavSync.filterReading(reading, true);
+        assertEquals(2, records.length());
+        assertEquals(2, reading.length());
+        assertTrue(records.has("book:" + id));
+        assertTrue(reading.has("progress:" + id));
+    }
+
     @Test public void syncsIndependentMarksProgressDeletionAndVerifiedBookFiles() throws Exception {
         var parent = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Device phone = new Device(parent);

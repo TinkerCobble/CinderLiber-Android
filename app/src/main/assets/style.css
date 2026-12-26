@@ -135,3 +135,8 @@ a{color:var(--ember)}
 #sheet .about-tagline{font:600 22px/1.25 var(--font);color:var(--ember)}
 @media(max-width:340px){.masthead{padding-inline:10px}.mast-actions{gap:5px}.masthead .quiet{padding-inline:8px}}
 @media(min-width:650px){.library-body{padding-top:36px}.resume{padding:21px 24px}.resume img,.resume .cover{width:76px;height:102px;flex-basis:76px}.read-head,.read-foot{padding-inline:max(15px,calc((100% - 780px)/2))}}
+
+#copy-choice{width:min(92vw,440px);padding:20px;max-height:85vh;overflow:auto;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:18px}
+#copy-choice::backdrop{background:#0009}
+#copy-choice button,.field select{display:block;padding:12px;width:100%;margin:8px 0;white-space:normal;font:inherit}
+.field select{color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px}

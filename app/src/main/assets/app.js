@@ -17,8 +17,8 @@ const button = (text, run, css = 'option') => {
 };
 const awaiting = new Map();
 const sheetHistory = [];
-let serial = 0, toastTimer, saveTimer, syncTimer, readingStart = 0;
-let chromeTimer, pushTimer, syncInFlight, lastSyncAttempt = 0;
+let serial = 0, toastTimer, saveTimer, readingStart = 0;
+let chromeTimer, syncInFlight;
 let books = [], records = {}, connection = {}, current = null, auto = false, speaking = false;
 let folderPaths = {}, folderPath = [], unfiled = false;
 let preference = {}, shelfMode = 'All books', listeningNote = null;
@@ -163,7 +163,7 @@ async function chooseReader(action, args) {
     closeSheet();
     loadReader(library);
     notice('Reading as ' + $('reader-name').textContent);
-    Promise.resolve(syncInFlight).then(() => refreshSync(true)).catch(() => {});
+
   } finally {
     switchingReader = false;
     $('switch-reader').disabled = false;
@@ -304,14 +304,40 @@ function renderFolders(matching, browsing) {
 let showingList = false;
 const listStates = ['Want to Read', 'In Progress', 'Completed'];
 
+function reachedChapter(position) {
+  const label = (position.chapter || '').trim();
+  return /^(?:chapter|ch\.?|book|part)\s+(?:0*1|one|i)\b|^(?:one|i|0*1)(?:$|[.:–—\s])/i.test(label);
+}
+
 function listEntries() {
-  return Object.entries(records).filter(([key, entry]) => key.startsWith('list:') && !entry.deleted);
+  const all = Object.entries(records).filter(([key]) => key.startsWith('list:'));
+  const entries = all.filter(([, item]) => !item.deleted);
+  const normalize = value => (value || '').trim().toLowerCase();
+  for (const book of books) {
+    const position = positionOf(book.id);
+    if (!position.started && !reachedChapter(position) &&
+        !marksFor(book.id).some(mark => mark.type === 'bookmark')) continue;
+    const match = all.find(([, item]) => item.bookId === book.id) ||
+      all.find(([, item]) => !item.bookId && normalize(item.title) === normalize(book.title) &&
+        (!item.author || !book.author || normalize(item.author) === normalize(book.author)));
+    if (match) {
+      const [key, item] = match;
+      if (!item.deleted && !item.manual && item.status === listStates[0])
+        entries[entries.indexOf(match)] = [key, { ...item, bookId: book.id, status: listStates[1] }];
+    } else {
+      const id = book.id.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.*)$/, '$1-$2-$3-$4-$5');
+      entries.push(['list:' + id, { title: book.title, author: book.author, bookId: book.id,
+        status: listStates[1], added: position.readAt || 0 }]);
+    }
+  }
+  return entries;
 }
 
 async function saveEntry(key, entry) {
+  if (records[key] || entry.status !== listStates[0]) entry.manual = true;
   await host('record', { key, value: entry, reader: readerId });
   records[key] = entry;
-  queueForegroundSync();
+
   closeSheet();
   renderLibrary();
   notice(entry.deleted ? 'Removed from reading list' : entry.title + ' · ' + entry.status);
@@ -465,18 +491,20 @@ $('shelf').onclick = () => {
   openSheet('Filter books', ...['All books','Favorites','Finished', ...[...tags].sort().map(x => '#' + x)].map(name =>
     button(name, () => { shelfMode = name; $('shelf').textContent = name === 'All books' ? 'Filter' : name; closeSheet(); renderLibrary(); })));
 };
-$('import').onclick = () => Promise.resolve(host('pick')).then(result => {
+$('import').onclick = () => Promise.resolve(host('pick')).then(async result => {
   if (!result) return;
   update(result.library);
   if (result.failures.length) notice(result.failures.join(' '));
   if (result.ids.length === 1) return openBook(books.find(book => book.id === result.ids[0]));
+  if (syncInFlight) await syncInFlight;
+  if (result.ids.length) await queueCopies(result.ids);
   if (result.ids.length) notice(result.ids.length + ' books imported.');
 }).catch(error => notice(error.message));
 
 async function saveRecord(key, value) {
   records[key] = value;
   await host('record', { key, value, reader: readerId });
-  queueForegroundSync();
+
 }
 async function saveBook(book, fields) {
   const value = { ...book, ...fields };
@@ -494,9 +522,15 @@ function persistPosition() {
   const key = 'progress:' + current.id;
   const previous = records[key];
   const next = reading.location;
-  if (previous && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
+  // A restored page or a cover preview alone isn't evidence of reading.
+  const started = !!previous?.started || reachedChapter(next) ||
+    (previous?.firstCfi && previous.firstCfi !== next.cfi &&
+      next.fraction > previous.firstFraction && (!next.chapter || !/^(cover|title page|copyright|contents|table of contents|dedication|acknowledgments|preface|introduction|foreword|prologue)\b/i.test(next.chapter) && next.fraction > previous.firstFraction + .02) && next.fraction < .99);
+  const firstCfi = previous?.firstCfi || next.cfi;
+  const firstFraction = previous?.firstFraction ?? next.fraction;
+  if (previous && !!previous.started === !!started && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
       (!previous.mode || previous.mode === next.mode)) return Promise.resolve();
-  return saveRecord(key, { ...reading.location, readAt: Date.now() });
+  return saveRecord(key, { ...reading.location, started: !!started, firstCfi, firstFraction, readAt: Date.now() });
 }
 function seconds() {
   if (current && readingStart) {
@@ -601,7 +635,7 @@ async function openBook(book) {
   openingBook = generation;
   try {
     if (connection.configured) {
-      await Promise.race([refreshSync(), new Promise(resolve => setTimeout(resolve, 1600))]);
+      if (syncInFlight) await syncInFlight;
       if (generation !== openGeneration) return;
       book = books.find(item => item.id === book.id) || book;
     }
@@ -616,6 +650,11 @@ async function openBook(book) {
   }
   closeSheet();
   closeAutoScroll();
+  if (book.local) {
+    try { await queueCopies([book.id]); }
+    catch (error) { notice(error.message); }
+    if (generation !== openGeneration) return;
+  }
   current = book;
   $('library').hidden = true;
   $('read').hidden = false;
@@ -664,7 +703,7 @@ async function leaveBook(save = true) {
     $('read').hidden = true;
     $('library').hidden = false;
     renderLibrary();
-    refreshSync(true);
+
   } finally {
     leavingBook = false;
   }
@@ -1016,20 +1055,6 @@ $('audio').onclick = async () => {
   } catch (error) { notice(error.message); }
 };
 
-function scheduleRefresh() {
-  clearInterval(syncTimer);
-  syncTimer = setInterval(async () => {
-    if (!connection.configured || document.hidden) return;
-    try {
-      const next = await host('connection');
-      if (next.statusTime !== connection.statusTime) {
-        connection = next;
-        if (!current) update(await host('library'));
-      }
-      if (!current) refreshSync();
-    } catch {}
-  }, 12000);
-}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && current) {
     if (auto) setAutoScroll(false);
@@ -1038,22 +1063,12 @@ document.addEventListener('visibilitychange', () => {
     persistPosition().catch(() => {});
   } else if (!document.hidden) {
     if (current) readingStart = Date.now();
-    refreshSync();
+
   }
 });
-function queueForegroundSync() {
-  if (!connection.configured) return;
-  clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => { if (!document.hidden) refreshSync(true); }, 1800);
-}
-function refreshSync(force = false) {
-  if (!connection.configured) return Promise.resolve();
-  if (syncInFlight) return syncInFlight;
-  return force || Date.now() - lastSyncAttempt > 12000 ? synchronize(false) : Promise.resolve();
-}
 async function synchronize(show = true) {
   if (!syncInFlight) {
-    lastSyncAttempt = Date.now();
+
     syncInFlight = host('sync').then(updated => {
       connection = updated.sync;
       update(updated.library);
@@ -1083,6 +1098,75 @@ function backupActions() {
     }),
   ];
 }
+async function queueCopies(ids) {
+  const drive = connection.drive;
+  if (!drive?.id || drive.copies === 'never') return;
+  ids = ids.filter(id => !drive['done-' + id] && !drive.queue?.[id]);
+  if (!ids.length) return;
+  if (drive.copies === 'always') {
+    connection = await host('drive', { ids });
+    return;
+  }
+  const dialog = create('dialog');
+  dialog.id = 'copy-choice';
+  dialog.append(create('h2', 'Save to ' + drive.label + '?'),
+    create('p', 'Copies go through Nextcloud at startup or Sync now. Change these choices in Sync.'));
+  const mode = create('select');
+  mode.setAttribute('aria-label', 'Bookmarks and reading position');
+  mode.add(new Option('Only this device', 'local'));
+  mode.add(new Option('Nextcloud', 'cloud'));
+  mode.add(new Option('Nextcloud and ' + drive.label, 'drive'));
+  mode.value = drive.reading || 'cloud';
+  const label = create('label', 'Bookmarks, highlights and reading position for all readers', 'field');
+  label.append(mode);
+  dialog.append(label);
+  for (const [copies, text] of [['always', 'Always copy imported and opened books'],
+      ['ask', 'Copy this selection'], ['never', 'Never copy books'], ['skip', 'Skip this time']]) {
+    dialog.append(button(text, () => dialog.close(copies), copies === 'always' ? 'primary' : 'option'));
+  }
+  document.body.append(dialog);
+  const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+  dialog.showModal();
+  await closed;
+  const copies = dialog.returnValue;
+  dialog.remove();
+  if (!copies || copies === 'skip') return;
+  connection = await host('drive', { copies, reading: mode.value, ids: copies === 'never' ? [] : ids });
+}
+
+function driveSettings() {
+  const drive = connection.drive || {};
+  const panel = create('div');
+  function setting(title, key, values, fallback) {
+    const label = create('label', title, 'field');
+    const select = create('select');
+    for (const [value, text] of values) select.add(new Option(text, value));
+    select.value = drive[key] ?? fallback;
+    select.onchange = async () => {
+      try {
+        connection = await host('drive', { [key]: key === 'download' ? select.value === 'true' : select.value });
+        syncPanel();
+      } catch (error) { notice(error.message); }
+    };
+    label.append(select);
+    panel.append(label);
+  }
+  panel.append(create('p', 'Sync runs at startup or when you tap Sync now. Offline changes wait for the next sync.'));
+  if (drive.id) {
+    setting('Copy imported and opened books to ' + drive.label, 'copies',
+      [['ask', 'Ask me'], ['always', 'Automatically'], ['never', 'Never']], 'ask');
+    panel.append(create('p', Object.keys(drive.queue || {}).length + ' awaiting confirmation · ' +
+      Object.keys(drive).filter(key => key.startsWith('done-')).length + ' confirmed saved'));
+  }
+  const modes = [['cloud', 'Nextcloud'], ['local', 'Only this device']];
+  if (drive.id) modes.push(['drive', 'Nextcloud and ' + drive.label]);
+  setting('Bookmarks, highlights and reading position for all readers', 'reading', modes, 'cloud');
+  panel.append(create('p', 'Device only stops sharing reading changes. Previous copies stay where they are.'));
+  setting('New cloud books on this device', 'download',
+    [['false', 'Download when opened'], ['true', 'Download new books during sync (uses data)']], false);
+  return panel;
+}
+
 function syncPanel() {
   if (connection.configured) {
     const row = create('label', undefined, 'field check');
@@ -1094,7 +1178,7 @@ function syncPanel() {
       catch (error) { upload.checked = !upload.checked; notice(error.message); }
     };
     row.append(upload, document.createTextNode('Also upload book files'));
-    openSheet(SYNC_TITLE, create('p', connection.paired ? `Paired with ${connection.server}` : connection.server), create('p', connection.status), row,
+    openSheet(SYNC_TITLE, create('p', connection.paired ? `Paired with ${connection.server}` : connection.server), create('p', connection.status), row, driveSettings(),
       button('Sync now', () => synchronize(true), 'primary'), ...backupActions(),
       button('Help with sync and VPN', readerHelp),
       button('Disconnect', async () => { connection = await host('disconnect'); syncPanel(); }));
@@ -1217,8 +1301,9 @@ host('start').then(data => {
   connection = data.sync;
   loadReader(data.library);
   if (data.importError) notice(data.importError);
+  if (connection.configured) synchronize(false);
   if (data.id) openBook(books.find(item => item.id === data.id)).catch(error => notice(error.message));
-  scheduleRefresh();
-  refreshSync(true);
+
+
   host('fonts').then(fonts => { installedFonts = fonts; }).catch(() => {});
 }).catch(error => notice(error.message));

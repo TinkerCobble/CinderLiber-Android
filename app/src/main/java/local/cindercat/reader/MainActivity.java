@@ -74,6 +74,7 @@ public final class MainActivity extends Activity {
         library = new Library(this);
         wordNet = new WordNet(this);
         secrets = new SecretStore(this);
+        SyncJob.cancel(this);
         dav = new DavSync(this);
         fonts = new ReaderFonts(this);
         incoming = Intent.ACTION_VIEW.equals(getIntent().getAction()) ? getIntent().getData() : null;
@@ -237,7 +238,7 @@ public final class MainActivity extends Activity {
             case "define" -> work(storage, id, reply, () -> wordNet.lookup(args.getString("term")));
             case "addReader" -> work(storage, id, reply, () -> {
                 library.readers.addAndSelect(args.getString("name"));
-                if (secrets.get() != null) SyncJob.pending(this);
+
                 return library.list();
             });
             case "switchReader" -> work(storage, id, reply, () -> {
@@ -248,7 +249,7 @@ public final class MainActivity extends Activity {
             case "importFont" -> openPicker(id, reply, IMPORT_FONT);
             case "record" -> work(storage, id, reply, () -> {
                 library.put(args.optString("reader", ReaderProfiles.DEFAULT), args.getString("key"), args.getJSONObject("value"));
-                if (secrets.get() != null) SyncJob.pending(this);
+
                 return null;
             });
             case "cover" -> work(storage, id, reply, () -> {
@@ -266,6 +267,7 @@ public final class MainActivity extends Activity {
                     .setType(args.optString("mime", "text/plain")).putExtra(Intent.EXTRA_TITLE, args.optString("name", "Reading notes.txt"));
                 try { startActivityForResult(intent, EXPORT); } catch (Exception error) { pickerReply = null; deliver(reply, id, null, error.getMessage()); }
             }
+            case "drive" -> work(storage, id, reply, () -> secrets.drive(args));
             case "connection" -> work(storage, id, reply, secrets::summary);
             case "devicePairingRequest" -> work(storage, id, reply, DevicePairing::request);
             case "pairDevice" -> {
@@ -298,7 +300,7 @@ public final class MainActivity extends Activity {
             }
             case "connect" -> work(network, id, reply, () -> {
                 dav.connect(args.put("upload", false));
-                SyncJob.periodic(this);
+
                 return secrets.summary();
             });
             case "login" -> work(network, id, reply, () -> {
@@ -320,7 +322,7 @@ public final class MainActivity extends Activity {
                 JSONObject config = secrets.get();
                 if (config == null) throw new IOException("Connect Nextcloud first.");
                 secrets.save(config.put("upload", args.optBoolean("enabled")));
-                SyncJob.pending(this);
+
                 return secrets.summary();
             });
             case "sync" -> work(network, id, reply, () -> {
@@ -334,7 +336,7 @@ public final class MainActivity extends Activity {
             case "catalog" -> work(network, id, reply, () -> new BookCatalog(library).browse(args.getString("url")));
             case "catalogDownload" -> work(network, id, reply, () -> {
                 JSONObject imported = new BookCatalog(library).download(args);
-                if (secrets.get() != null) SyncJob.pending(this);
+
                 return imported;
             });
             case "backupData" -> work(storage, id, reply, () -> library.backup(library.readers.active()));
@@ -359,7 +361,7 @@ public final class MainActivity extends Activity {
                 }
                 if (run != loginGeneration) return;
                 dav.connect(config);
-                SyncJob.periodic(this);
+
                 notifyScreen("connectionChanged", secrets.summary());
             } catch (Exception error) {
                 secrets.status(safeMessage(error));
@@ -405,7 +407,7 @@ public final class MainActivity extends Activity {
                     try { imported.put(library.importBook(uri).getString("id")); }
                     catch (Exception error) { failures.put(safeMessage(error)); }
                 }
-                if (secrets.get() != null) SyncJob.pending(this);
+
                 return new JSONObject().put("ids", imported).put("failures", failures).put("library", library.list());
             });
         } else if (code == EXPORT && intent.getData() != null) {
@@ -438,7 +440,7 @@ public final class MainActivity extends Activity {
                 }
                 if (expectedPairingServer == null) throw new IOException("Confirm your Nextcloud server and try again.");
                 dav.connect(DevicePairing.open(envelope, expectedPairingServer));
-                SyncJob.periodic(this);
+
                 return secrets.summary();
             });
         } else if (code == RESTORE && intent.getData() != null) {
@@ -454,7 +456,7 @@ public final class MainActivity extends Activity {
                     JSONObject backup = new JSONObject(out.toString("UTF-8"));
                     if (backup.optInt("version") != 1) throw new IOException(getString(R.string.invalid_backup, getString(R.string.app_name)));
                     library.restore(library.readers.active(), backup.getJSONObject("records"));
-                    if (secrets.get() != null) SyncJob.pending(this);
+
                     return library.list();
                 }
             });

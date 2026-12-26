@@ -116,22 +116,27 @@ final class DavSync {
             try {
                 Session session = new Session(config);
                 session.ensureFolder();
+                JSONObject drive = config.optJSONObject("drive");
+                if (drive == null) drive = new JSONObject();
+                String mode = drive.optString("reading", "cloud");
+                boolean local = "local".equals(mode);
                 JSONObject snapshot = library.read();
                 JSONObject own = new JSONObject();
                 JSONObject named = new JSONObject();
                 for (Iterator<String> it = snapshot.keys(); it.hasNext();) {
                     String key = it.next();
                     JSONObject record = snapshot.getJSONObject(key);
+                    if (local && readingKey(key)) continue;
                     if (library.author().equals(record.optString("device")))
                         (Library.namedKey(key) ? named : own).put(key, record);
                 }
                 String stateName = "state-" + library.author() + ".json";
                 String readersName = "readers-" + library.author() + ".json";
                 if (own.length() > 0)
-                    session.publish(stateName, new JSONObject().put("version", 1).put("records", own));
+                    session.publish(stateName, local, new JSONObject().put("version", 1).put("records", own));
                 JSONObject readers = library.readers.names();
                 if (readers.length() > 0 || named.length() > 0)
-                    session.publish(readersName, new JSONObject().put("version", 1).put("readers", readers).put("records", named));
+                    session.publish(readersName, local, new JSONObject().put("version", 1).put("readers", readers).put("records", named));
                 Set<String> names = session.entries();
                 for (String name : names) {
                     if (!name.matches("(state|readers)-[a-f0-9-]{36}\\.json")
@@ -141,6 +146,7 @@ final class DavSync {
                         require(response, 200);
                         JSONObject data = new JSONObject(body(response, MAX_STATE));
                         if (data.optInt("version") != 1) continue;
+                        if (local) filterReading(data.getJSONObject("records"), false);
                         if (name.startsWith("readers-")) {
                             library.readers.merge(data.optJSONObject("readers"));
                             library.mergeNamed(data.getJSONObject("records"));
@@ -158,18 +164,46 @@ final class DavSync {
                         foldersRefreshed = false;
                     }
                 }
-                if (config.optBoolean("upload")) {
+                JSONObject info = names.contains("drive-info.json") ? session.fetch("drive-info.json") : new JSONObject();
+                boolean paired = info.optInt("version") == 1 && info.optString("id").matches("[a-f0-9-]{36}");
+                boolean active = paired && info.getString("id").equals(drive.optString("id"));
+                JSONObject queue = active ? drive.optJSONObject("queue") : null;
+                JSONObject copies = new JSONObject();
+                if (config.optBoolean("upload") || queue != null || drive.optBoolean("download")) {
                     JSONArray books = library.list().getJSONArray("books");
                     for (int i = 0; i < books.length(); i++) {
                         JSONObject book = books.getJSONObject(i);
                         String id = book.getString("id"), name = "book-" + id;
-                        if (!book.optBoolean("local") || names.contains(name)) continue;
+                        if (!book.optBoolean("local")) {
+                            if (drive.optBoolean("download") && names.contains(name) && !snapshot.has("book:" + id)) download(id);
+                            continue;
+                        }
+                        if (queue != null && queue.has(id)) {
+                            copies.put(id, new JSONObject().put("filename", book.optString("filename", book.optString("title") + "." + book.getString("format")))
+                                .put("format", book.getString("format")).put("bytes", library.bookFile(id).length()));
+                        } else if (!config.optBoolean("upload")) continue;
+                        if (names.contains(name)) continue;
                         try (Response response = session.request("PUT", name,
                                 RequestBody.create(library.bookFile(id), MediaType.get("application/octet-stream")),
                                 Map.of("If-None-Match", "*"))) {
                             require(response, 200, 201, 204, 412);
                         }
                     }
+                }
+                if (paired) {
+                    String author = library.author();
+                    JSONObject receipt = session.fetch("drive-saved-" + author + ".json");
+                    if (active) {
+                        JSONObject request = new JSONObject().put("version", 1).put("destination", drive.getString("id"))
+                            .put("books", copies).put("start", UUID.randomUUID().toString());
+                        if ("drive".equals(mode)) {
+                            JSONObject reading = library.read();
+                            filterReading(reading, true);
+                            request.put("reading", reading).put("readingRevision", System.currentTimeMillis());
+                        }
+                        session.publish("drive-" + author + ".json", false, request);
+                    }
+                    secrets.receipt(config, info, receipt);
                 }
                 secrets.status(foldersRefreshed ? "Synced with Nextcloud."
                     : "Reading data synced. Showing the last available shelves.");
@@ -190,6 +224,16 @@ final class DavSync {
             if (response.body() == null) throw new IOException("Nextcloud returned an empty book.");
             try (InputStream stream = response.body().byteStream()) { library.saveBook(stream, id); }
         }
+    }
+
+    static void filterReading(JSONObject records, boolean keepReading) {
+        for (Iterator<String> it = records.keys(); it.hasNext();)
+            if (readingKey(it.next()) != keepReading) it.remove();
+    }
+
+    static boolean readingKey(String key) {
+        String suffix = Library.namedKey(key) ? key.substring(44) : key;
+        return suffix.startsWith("progress:") || suffix.startsWith("mark:");
     }
 
     private final class Session {
@@ -238,7 +282,22 @@ final class DavSync {
             }
         }
 
-        void publish(String name, JSONObject payload) throws Exception {
+        JSONObject fetch(String name) throws Exception {
+            try (Response response = request("GET", name, null, null)) {
+                require(response, 200, 404);
+                return response.code() == 404 ? new JSONObject() : new JSONObject(body(response, MAX_STATE));
+            }
+        }
+
+        void publish(String name, boolean local, JSONObject payload) throws Exception {
+            // Preserve prior shared positions when publishing unrelated changes in device-only mode.
+            if (local) {
+                JSONObject previous = fetch(name).optJSONObject("records");
+                if (previous != null) for (Iterator<String> it = previous.keys(); it.hasNext();) {
+                    String key = it.next();
+                    if (readingKey(key)) payload.getJSONObject("records").put(key, previous.get(key));
+                }
+            }
             String serialized = payload.toString();
             if (serialized.getBytes(StandardCharsets.UTF_8).length > MAX_STATE) throw new IOException("Reading state exceeds the current sync limit.");
             try (Response response = request("GET", name, null, null)) {
