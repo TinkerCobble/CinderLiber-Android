@@ -775,6 +775,7 @@ function appearance() {
   }
   const fixed = current.format === 'pdf' && pref.pdfMode === 'page';
   openSheet('Appearance',
+    bookmarkSetting(),
     ...(current.format === 'pdf' ? [pill('PDF view', [['page','Original pages'],['text','Reflow text']], pref.pdfMode, v => change({ pdfMode: v }))] : []),
     pill('Theme presets', [['paper','Paper'],['white','White'],['sepia','Sepia'],['night','Night'],['oled','Pure black']], pref.theme, v => change({ theme: v, paper: '', text: '' })),
     ...(fixed ? [create('p', 'Original pages keep their printed fonts. Choose Reflow text to adjust the font and text color.'),
@@ -850,16 +851,66 @@ async function jumpMark(mark) {
   } else await reading.fraction(mark.fraction || 0);
   closeSheet();
 }
+function multipleBookmarks() {
+  return localStorage.getItem(readerStorage('multipleBookmarks')) === 'true';
+}
+function bookmarkSetting() {
+  const label = create('label', undefined, 'field check');
+  const box = create('input');
+  box.type = 'checkbox';
+  box.checked = multipleBookmarks();
+  box.onchange = () => {
+    localStorage.setItem(readerStorage('multipleBookmarks'), String(box.checked));
+    notice(box.checked ? 'Each new bookmark gets its own color.' : 'The next new bookmark will replace the others in that book.');
+  };
+  label.append(box, document.createTextNode('Allow multiple bookmarks per book'));
+  return label;
+}
+const ribbonColors = ['#ff5914', '#159cd6', '#b655ef', '#0aae75', '#ed3983', '#e89d00', '#526cf2', '#9bb71b'];
+function ribbonColor(mark) {
+  return mark.ribbon || ribbonColors[0];
+}
+function newBookmark(location) {
+  const multiple = multipleBookmarks();
+  const existing = marksFor(current.id).filter(mark => mark.type === 'bookmark');
+  const used = new Set(existing.map(ribbonColor));
+  let ribbon = ribbonColors[0];
+  if (multiple) {
+    ribbon = ribbonColors.find(color => !used.has(color));
+    for (let i = 1; !ribbon; i++) {
+      const candidate = 'hsl(' + (i * 137.508 % 360).toFixed(3) + 'deg 79% 48%)';
+      if (!used.has(candidate)) ribbon = candidate;
+    }
+  }
+  const id = multiple ? crypto.randomUUID() : '00000000-0000-4000-8000-000000000001';
+  return { ...location, id, type: 'bookmark', ribbon };
+}
 function marksPanel() {
   const marks = marksFor(current.id);
-  const list = marks.map(mark => {
+  const saved = marks.filter(mark => mark.type === 'bookmark');
+  const notes = marks.filter(mark => mark.type !== 'bookmark');
+  const content = [create('h3', 'Bookmarks (' + saved.length + ')')];
+  if (!saved.length) content.push(create('p', 'Tap the ribbon beside Scroll to save a page.'));
+  saved.forEach((mark, index) => {
     const row = create('div', undefined, 'note-line');
-    const title = mark.type === 'bookmark' ? (mark.chapter || 'Bookmark') : (mark.quote || 'Note');
-    row.append(button(title, () => jumpMark(mark)), button('Edit', () => markEditor(mark), 'quiet'));
-    return row;
+    const percent = Math.round((mark.fraction || 0) * 100) + '%';
+    const jump = button('', () => jumpMark(mark), 'option bookmark-jump');
+    const icon = $('bookmark').querySelector('svg').cloneNode(true);
+    icon.style.color = ribbonColor(mark);
+    const text = create('span', (index + 1) + '. ' + [mark.chapter, percent].filter(Boolean).join(' · '));
+    if (mark.note) text.append(create('small', mark.note));
+    jump.append(icon, text);
+    row.append(jump, button('Edit', () => markEditor(mark), 'quiet'));
+    content.push(row);
   });
-  openSheet('Marks', ...(list.length ? list : [create('p', 'Bookmarks, highlights, and notes will appear here.')]),
-    button('Export as Markdown', () => exportMarks(marks)));
+  content.push(bookmarkSetting());
+  if (notes.length) content.push(create('h3', 'Highlights and notes'));
+  for (const mark of notes) {
+    const row = create('div', undefined, 'note-line');
+    row.append(button(mark.quote || 'Note', () => jumpMark(mark)), button('Edit', () => markEditor(mark), 'quiet'));
+    content.push(row);
+  }
+  openSheet('Marks', ...content, button('Export as Markdown', () => exportMarks(marks)));
 }
 $('annotations').onclick = marksPanel;
 
@@ -868,8 +919,9 @@ function bookmarkAt(location) {
   return marksFor(current.id).find(mark => mark.type === 'bookmark' && reading.matchMode(mark) && mark.cfi === location.cfi);
 }
 function updateRibbon(location) {
-  const active = !!bookmarkAt(location);
-  $('bookmark').setAttribute('aria-pressed', String(active));
+  const active = bookmarkAt(location);
+  $('bookmark').style.setProperty('--saved-color', active ? ribbonColor(active) : ribbonColors[0]);
+  $('bookmark').setAttribute('aria-pressed', String(!!active));
   $('bookmark').setAttribute('aria-label', active ? 'Remove bookmark' : 'Add bookmark');
 }
 function refreshMarks() {
@@ -879,7 +931,8 @@ function refreshMarks() {
 async function commitMark(mark) {
   const book = current;
   const key = 'mark:' + book.id + ':' + mark.id;
-  const removed = await host('record', { key, value: mark, reader: readerId });
+  const keepOtherBookmarks = multipleBookmarks() || !!records[key] && !records[key].deleted && mark.cfi === records[key].cfi;
+  const removed = await host('record', { key, value: mark, reader: readerId, keepOtherBookmarks });
   if (book !== current) return;
   for (const id of removed || []) {
     const oldKey = 'mark:' + book.id + ':' + id;
@@ -894,7 +947,7 @@ $('bookmark').onclick = async () => {
   const prior = bookmarkAt(location);
   $('bookmark').disabled = true;
   try {
-    await commitMark(prior ? { ...prior, deleted: true } : { ...location, id: '00000000-0000-4000-8000-000000000001', type: 'bookmark' });
+    await commitMark(prior ? { ...prior, deleted: true } : newBookmark(location));
     notice(prior ? 'Bookmark removed.' : 'Bookmark saved.');
   } catch (error) { notice(error.message); }
   finally { $('bookmark').disabled = false; }

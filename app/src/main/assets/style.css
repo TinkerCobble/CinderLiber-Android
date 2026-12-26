@@ -82,7 +82,10 @@ a{color:var(--ember)}
 #back{font-size:29px}
 #bookmark{opacity:1;transition:none;display:grid;place-items:center;flex:0 0 44px;height:44px;padding:0;color:var(--readink);background:transparent}
 #bookmark svg{fill:none;stroke:currentColor;pointer-events:none}
-#bookmark[aria-pressed="true"] svg{fill:#ff5914;stroke:#ff5914}
+#bookmark[aria-pressed="true"] svg{fill:var(--saved-color,#ff5914);stroke:var(--saved-color,#ff5914)}
+.note-line .bookmark-jump{justify-content:flex-start;min-width:0;overflow-wrap:anywhere}
+.bookmark-jump svg{flex:none;width:16px;height:21px;fill:currentColor}
+.bookmark-jump small{display:block;font-weight:400;white-space:pre-wrap}
 #reader{position:absolute;inset:0;min-height:0;overflow:hidden}
 #reader foliate-view{display:block;width:100%;height:100%}
 .read-foot{bottom:0;border-top:1px solid color-mix(in srgb,var(--readink) 15%,transparent);padding:4px 9px 3px}

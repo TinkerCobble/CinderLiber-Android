@@ -56,12 +56,16 @@ public final class DavSyncTest {
         library.put(reader, other, mark);
         library.put(reader, note, new JSONObject().put("type", "highlight").put("note", "keep"));
         assertEquals(1, library.put(reader, next, new JSONObject().put("type", "bookmark").put("cfi", "second")).length());
+        String extra = prefix + java.util.UUID.randomUUID();
+        assertEquals(0, library.put(reader, extra, mark, true).length());
         JSONObject state = library.read();
         String scope = "reader:" + reader + ":";
+        assertFalse(state.getJSONObject(scope + extra).getJSONObject("value").optBoolean("deleted"));
         assertTrue(state.getJSONObject(scope + old).getJSONObject("value").getBoolean("deleted"));
         for (String retained : new String[]{old, scope + other, scope + note, scope + next})
             assertFalse(state.getJSONObject(retained).getJSONObject("value").optBoolean("deleted"));
         assertEquals("keep", state.getJSONObject(scope + note).getJSONObject("value").getString("note"));
+        assertEquals(2, library.put(reader, prefix + java.util.UUID.randomUUID(), mark, false).length());
     }
 
     @Test public void syncsIndependentMarksProgressDeletionAndVerifiedBookFiles() throws Exception {

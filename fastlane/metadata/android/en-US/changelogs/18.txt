@@ -1,1 +1,1 @@
-The bookmark ribbon beside Scroll now fills with solid fiery orange on bookmarked pages. Tap it again to remove the bookmark and return to an empty outline.
+Use the ribbon beside Scroll to move your bookmark or tap it again to clear it. Turn on multiple bookmarks in Aa or Marks for distinct colors. Tap a numbered bookmark in Marks to jump to its page.
