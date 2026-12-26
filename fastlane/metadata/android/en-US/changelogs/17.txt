@@ -1,0 +1,1 @@
+Sync runs at startup or when you tap Sync now. Choose whether to copy books to your paired drive, download new books or keep bookmarks on this device. Adding a bookmark or reaching chapter one puts a book In Progress. Completed books stay completed.
