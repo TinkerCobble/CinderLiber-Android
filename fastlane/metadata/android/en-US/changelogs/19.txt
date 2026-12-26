@@ -1,0 +1,1 @@
+Reading List titles use title case with the author on a separate line. In Progress puts your most recently read book first, including when you reopen it on the same page.

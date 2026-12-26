@@ -309,6 +309,46 @@ function reachedChapter(position) {
   return /^(?:chapter|ch\.?|book|part)\s+(?:0*1|one|i)\b|^(?:one|i|0*1)(?:$|[.:–—\s])/i.test(label);
 }
 
+function cleanBookText(value) {
+  return (value || '').normalize('NFC').trim().replace(/\s+/gu, ' ');
+}
+function listTitle(title, author) {
+  let name = cleanBookText(title);
+  const by = cleanBookText(author);
+  const same = (a,b) => a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+  // Strip only a complete author credit separated from the title.
+  if (by) {
+    for (const separator of name.matchAll(/\s+[–—-]\s+|[–—:]\s*/gu)) {
+      const left = name.slice(0, separator.index).trim();
+      const right = name.slice(separator.index + separator[0].length).trim();
+      if (right && same(left, by)) { name = right; break; }
+      if (left && same(right, by)) { name = left; break; }
+    }
+  }
+  const uniform = name === name.toUpperCase() || name === name.toLowerCase();
+  const minor = /^(a|an|and|as|at|but|by|for|from|in|nor|of|on|or|the|to|with)$/;
+  return name.replace(/[\p{L}\p{M}\d]+(?:['’][\p{L}\p{M}\d]+)*/gu, (word, index) => {
+    const lower = word.toLowerCase();
+    if (/^i$/i.test(word)) return 'I';
+    if (index && minor.test(lower) && !/[:.!?–—-]\s*$/.test(name.slice(0,index)) &&
+        /[\p{L}\d]/u.test(name.slice(index + word.length))) return lower;
+    if (!uniform && word !== word.toUpperCase() && /.\p{Lu}/u.test(word)) return word;
+    if (/^(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|usa|uk|dna|ai|wwii)$/i.test(word)) return word.toUpperCase();
+    return lower.replace(/^\p{L}|^[od]['’]\p{L}/u, part => part.toUpperCase());
+  });
+}
+function listAuthor(value) {
+  return cleanBookText(value).replace(/(^|[\s-])(\p{Ll})/gu, (_, space, letter) => space + letter.toUpperCase());
+}
+function listOrder([, a], [, b]) {
+  const lastRead = item => item.bookId ? positionOf(item.bookId).readAt || 0 : 0;
+  if (a.status === listStates[1] && b.status === listStates[1]) {
+    const difference = lastRead(b) - lastRead(a);
+    if (difference) return difference;
+  }
+  return (b.added || 0) - (a.added || 0);
+}
+
 function listEntries() {
   const all = Object.entries(records).filter(([key]) => key.startsWith('list:'));
   const entries = all.filter(([, item]) => !item.deleted);
@@ -318,7 +358,7 @@ function listEntries() {
     if (!position.started && !reachedChapter(position) &&
         !marksFor(book.id).some(mark => mark.type === 'bookmark')) continue;
     const match = all.find(([, item]) => item.bookId === book.id) ||
-      all.find(([, item]) => !item.bookId && normalize(item.title) === normalize(book.title) &&
+      all.find(([, item]) => !item.bookId && normalize(listTitle(item.title, item.author)) === normalize(listTitle(book.title, book.author)) &&
         (!item.author || !book.author || normalize(item.author) === normalize(book.author)));
     if (match) {
       const [key, item] = match;
@@ -330,7 +370,9 @@ function listEntries() {
         status: listStates[1], added: position.readAt || 0 }]);
     }
   }
-  return entries;
+  return entries.map(([key, entry]) => [key, {
+    ...entry, title: listTitle(entry.title, entry.author), author: listAuthor(entry.author)
+  }]);
 }
 
 async function saveEntry(key, entry) {
@@ -358,8 +400,8 @@ function addToList() {
     }
   }
   async function add(book) {
-    const name = (book?.title || title.value).trim();
-    const by = (book?.author || author.value).trim();
+    const by = listAuthor(book?.author || author.value);
+    const name = listTitle(book?.title || title.value, by);
     if (!name) { title.focus(); return notice('Enter a book title.'); }
     const existing = listEntries().find(([, item]) => book && item.bookId === book.id ||
       normalize(item.title) === normalize(name) && (!by || !item.author || normalize(item.author) === normalize(by)));
@@ -385,9 +427,9 @@ function editEntry(key, entry) {
 function renderReadingList() {
   const panel = $('reading-list');
   panel.replaceChildren(button('＋ Add book', addToList, 'primary'));
-  const entries = listEntries().sort((a,b) => b[1].added - a[1].added);
+  const entries = listEntries();
   for (const status of listStates) {
-    const group = entries.filter(([, entry]) => entry.status === status);
+    const group = entries.filter(([, entry]) => entry.status === status).sort(listOrder);
     panel.append(create('h2', status + ' (' + group.length + ')'));
     for (const [key, entry] of group) {
       const row = create('div', undefined, 'reading-row');
@@ -516,7 +558,7 @@ async function saveBook(book, fields) {
   if (current?.id === book.id) current = next;
   renderLibrary();
 }
-function persistPosition() {
+function persistPosition(reopened = false) {
   clearTimeout(saveTimer);
   if (!current || !reading.location) return Promise.resolve();
   const key = 'progress:' + current.id;
@@ -528,7 +570,7 @@ function persistPosition() {
       next.fraction > previous.firstFraction && (!next.chapter || !/^(cover|title page|copyright|contents|table of contents|dedication|acknowledgments|preface|introduction|foreword|prologue)\b/i.test(next.chapter) && next.fraction > previous.firstFraction + .02) && next.fraction < .99);
   const firstCfi = previous?.firstCfi || next.cfi;
   const firstFraction = previous?.firstFraction ?? next.fraction;
-  if (previous && !!previous.started === !!started && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
+  if (!reopened && previous && !!previous.started === !!started && previous.cfi === next.cfi && Math.abs(previous.fraction - next.fraction) < .000001 &&
       (!previous.mode || previous.mode === next.mode)) return Promise.resolve();
   return saveRecord(key, { ...reading.location, started: !!started, firstCfi, firstFraction, readAt: Date.now() });
 }
@@ -669,6 +711,11 @@ async function openBook(book) {
   try {
     const metadata = await reading.open(book, positionOf(book.id), preferencesFor(book.id), marksFor(book.id));
     if (generation !== openGeneration || !metadata) return;
+    if (positionOf(book.id).readAt || marksFor(book.id).some(mark => mark.type === 'bookmark') ||
+        listEntries().some(([, entry]) => entry.bookId === book.id && entry.status === listStates[1])) {
+      await persistPosition(true);
+      if (generation !== openGeneration || book !== current) return;
+    }
     setChromeHidden(false);
     scheduleChrome(2600);
     $('read-title').textContent = metadata.title;
