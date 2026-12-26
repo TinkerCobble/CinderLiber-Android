@@ -136,7 +136,7 @@ function update(library) {
   records = library.reading;
   readers = library.readers || readers;
   $('reader-name').textContent = readers.find(reader => reader.id === readerId)?.name || 'My reading';
-  if (current) reading.setMarks(marksFor(current.id));
+  if (current) refreshMarks();
   renderLibrary();
 }
 function readerStorage(key) { return readerId === DEFAULT_READER ? key : key + ':' + readerId; }
@@ -542,6 +542,7 @@ function seconds() {
 }
 const reading = new ReadingView($('reader'), {
   position(info, ready) {
+    updateRibbon(info);
     $('seek').value = String(Math.round(info.fraction * 1000));
     $('progress').textContent = Math.round(info.fraction * 100) + '%';
     if (ready) {
@@ -656,6 +657,7 @@ async function openBook(book) {
     if (generation !== openGeneration) return;
   }
   current = book;
+  updateRibbon(null);
   $('library').hidden = true;
   $('read').hidden = false;
   setChromeHidden(false);
@@ -861,18 +863,37 @@ function marksPanel() {
 }
 $('annotations').onclick = marksPanel;
 
-async function commitMark(mark) {
-  await saveRecord('mark:' + current.id + ':' + mark.id, mark);
+function bookmarkAt(location) {
+  if (!current || !location?.cfi) return null;
+  return marksFor(current.id).find(mark => mark.type === 'bookmark' && reading.matchMode(mark) && mark.cfi === location.cfi);
+}
+function updateRibbon(location) {
+  const active = !!bookmarkAt(location);
+  $('bookmark').setAttribute('aria-pressed', String(active));
+  $('bookmark').setAttribute('aria-label', active ? 'Remove bookmark' : 'Add bookmark');
+}
+function refreshMarks() {
   reading.setMarks(marksFor(current.id));
+  updateRibbon(reading.location);
+}
+async function commitMark(mark) {
+  const book = current;
+  const key = 'mark:' + book.id + ':' + mark.id;
+  await host('record', { key, value: mark, reader: readerId });
+  if (book !== current) return;
+  records[key] = mark;
+  refreshMarks();
 }
 $('bookmark').onclick = async () => {
-  if (!reading.location) return;
+  if (!reading.location || $('bookmark').disabled) return;
+  const location = reading.location;
+  const prior = bookmarkAt(location);
+  $('bookmark').disabled = true;
   try {
-    const location = reading.location;
-    const prior = marksFor(current.id).find(mark => mark.type === 'bookmark' && reading.matchMode(mark) && mark.cfi === location.cfi);
     await commitMark(prior ? { ...prior, deleted: true } : { id: crypto.randomUUID(), ...location, type: 'bookmark' });
     notice(prior ? 'Bookmark removed.' : 'Bookmark saved.');
   } catch (error) { notice(error.message); }
+  finally { $('bookmark').disabled = false; }
 };
 function selectionMark() {
   const selected = reading.selection;
