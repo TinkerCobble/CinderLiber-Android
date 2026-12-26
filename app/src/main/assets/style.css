@@ -29,8 +29,12 @@ a{color:var(--ember)}
 .brandmark{display:block;width:36px;height:36px;object-fit:contain;border-radius:8px}
 .library-body{width:min(100%,1000px);margin:auto;padding:24px max(19px,4vw) 40px}
 .title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 23px}
-.reader-switch{display:inline-flex;align-items:center;gap:10px;max-width:100%;margin:0 0 18px}
-.reader-switch strong{overflow:hidden;text-overflow:ellipsis;color:var(--ember)}
+.reader-switch{display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px 14px;max-width:100%;margin:0 0 18px;min-height:46px;text-align:left}
+.reader-switch>span:first-child,.profile-choice strong{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.reader-switch .profile-prompt{color:var(--ember);font-size:13px;font-weight:650}
+.profile-choice[aria-pressed="true"]{color:var(--ember)}
+.profile-choice small{color:var(--muted);font-weight:400;flex:none}
+.reader-switch strong{color:var(--ember)}
 .primary{background:var(--ember);color:#fffdf4;padding-inline:16px}
 .primary:active{background:#602812}
 .quiet{border:1px solid var(--line);font-size:13px;white-space:nowrap}

@@ -25,8 +25,9 @@
         <h1>Library</h1>
         <button id="import" class="primary">＋ Import</button>
       </div>
-      <button id="switch-reader" class="quiet reader-switch" disabled>
-        <span>Welcome</span><strong id="reader-name">My reading</strong>
+      <button id="switch-reader" type="button" class="quiet reader-switch" aria-haspopup="dialog" disabled>
+        <span>Welcome <strong id="reader-name">Reader</strong>!</span>
+        <span class="profile-prompt">Choose reader <span aria-hidden="true">⌄</span></span>
       </button>
       <div id="library-views" class="library-views" aria-label="Library view" hidden>
         <button id="browse-folders" class="quiet">Shelves</button>

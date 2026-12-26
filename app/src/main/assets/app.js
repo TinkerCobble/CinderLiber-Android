@@ -27,7 +27,7 @@ let bookPreferences = {};
 let installedFonts = [];
 let footnoteView, footnoteHome, openGeneration = 0, openingBook = 0;
 let dictionary = {};
-let readerId = DEFAULT_READER, readers = [{ id: DEFAULT_READER, name: 'My reading' }], switchingReader = false;
+let readerId = DEFAULT_READER, readers = [{ id: DEFAULT_READER, name: 'Reader' }], switchingReader = false;
 let leavingBook = false;
 try { preference = JSON.parse(localStorage.getItem('preferences')) || {}; } catch {}
 
@@ -136,7 +136,8 @@ function update(library) {
   folderPaths = library.folders || {};
   records = library.reading;
   readers = library.readers || readers;
-  $('reader-name').textContent = readers.find(reader => reader.id === readerId)?.name || 'My reading';
+  $('reader-name').textContent = greetingName(readers.find(reader => reader.id === readerId));
+  if ($('sheet').open) refreshReaderChoices();
   if (current) refreshMarks();
   renderLibrary();
 }
@@ -170,24 +171,64 @@ async function chooseReader(action, args) {
     $('switch-reader').disabled = false;
   }
 }
+function greetingName(reader) {
+  return !reader || reader.id === DEFAULT_READER || !reader.name?.trim() ? 'Reader' : reader.name;
+}
+function refreshReaderChoices() {
+  const list = $('reader-choices');
+  if (!list) return;
+  const named = readers.filter(reader => reader.id !== DEFAULT_READER);
+  const choices = [...named, { id: DEFAULT_READER, name: 'Reader' }];
+  list.replaceChildren(...choices.map(reader => {
+    const selected = reader.id === readerId;
+    const option = button('', () => selected ? closeSheet() :
+      chooseReader('switchReader', { reader: reader.id }), 'option profile-choice');
+    option.append(create('strong', greetingName(reader)),
+      create('small', selected ? 'Current reader' : reader.id === DEFAULT_READER ? 'Default' : 'Select'));
+    option.setAttribute('aria-pressed', String(selected));
+    return option;
+  }));
+  if (!named.length) list.append(create('p', connection.configured
+    ? 'Missing your name? Sync readers to get the names from Nextcloud.'
+    : 'Connect to Nextcloud to find readers from your other devices, or add a name here.'));
+}
 function readerPanel() {
   if (switchingReader) return;
+  const list = create('div');
+  list.id = 'reader-choices';
+  list.setAttribute('aria-live', 'polite');
   const [row, name] = field('New reader name');
   name.maxLength = 40;
-  const add = button('Add reader', () => chooseReader('addReader', { name: name.value }), 'primary');
+  name.autocomplete = 'given-name';
+  name.enterKeyHint = 'done';
+  const add = button('Add reader', () => {
+    const value = name.value.trim();
+    if (!value) { name.focus(); return notice('Enter your name.'); }
+    const existing = readers.find(reader => reader.id !== DEFAULT_READER &&
+      reader.name.toLowerCase() === value.toLowerCase());
+    if (existing?.id === readerId) return closeSheet();
+    return existing ? chooseReader('switchReader', { reader: existing.id }) : chooseReader('addReader', { name: value });
+  }, 'primary');
   name.onkeydown = event => {
-    if (event.key === 'Enter') add.click();
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); add.click(); }
   };
-  openSheet('Welcome',
-    create('p', 'Readers share the same books. Each reader keeps their own marks and reading position.'),
-    ...readers.map(reader => {
-      const selected = reader.id === readerId;
-      const option = button(reader.name + (selected ? ' · Current reader' : ''),
-        () => selected ? closeSheet() : chooseReader('switchReader', { reader: reader.id }));
-      option.setAttribute('aria-pressed', String(selected));
-      return option;
-    }),
-    row, add);
+  const sync = button(connection.configured ? 'Sync readers' : 'Connect to Nextcloud', async () => {
+    if (!connection.configured) { closeSheet(); return syncPanel(); }
+    sync.disabled = true;
+    sync.textContent = 'Syncing…';
+    try { await synchronize(false); }
+    finally {
+      sync.disabled = false;
+      sync.textContent = 'Sync readers';
+    }
+    if (list.isConnected) {
+      refreshReaderChoices();
+      notice(connection.status || 'Sync finished.');
+    }
+  });
+  openSheet('Choose reader', list, sync, row, add,
+    create('p', 'Books are shared. Each reader keeps their own reading list, bookmarks and place.'));
+  refreshReaderChoices();
 }
 $('switch-reader').onclick = readerPanel;
 
