@@ -35,8 +35,15 @@ function host(action, data = {}) {
   return new Promise((resolve, reject) => {
     if (!window.ReaderHost) { reject(new Error('Open this reader in the Android app.')); return; }
     const id = ++serial;
+    const message = JSON.stringify({ id, action, data });
+    // Mirror MainActivity's limit before WebView allocates the Android copy.
+    if (message.length >= 750_000) {
+      reject(new Error('This request is too large for the reader.'));
+      return;
+    }
     awaiting.set(id, { resolve, reject });
-    ReaderHost.postMessage(JSON.stringify({ id, action, data }));
+    try { ReaderHost.postMessage(message); }
+    catch (error) { awaiting.delete(id); reject(error); }
   });
 }
 if (window.ReaderHost) ReaderHost.onmessage = event => {

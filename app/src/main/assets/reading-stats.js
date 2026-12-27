@@ -31,14 +31,19 @@ export function countVisit(previous, location, day) {
   }
   const slot = (page - 1) >> 2;
   const bit = 1 << ((page - 1) % 4);
-  const seen = sameDay ? previous.seen : '';
+  // Older versions could append a copy of the suffix on each scroll tick.
+  // Bound restored data too, without resetting the reader's historical counts.
+  const seen = sameDay && typeof previous.seen === 'string'
+    ? previous.seen.slice(0, Math.ceil(total / 4)) : '';
   const old = parseInt(seen[slot] || '0', 16);
-  if (old & bit) return previous;
+  if (old & bit) return seen === previous.seen ? previous : { ...previous, seen };
   return {
     unit, total, since: previous?.since || day, lastDay: day,
     days: (previous?.days || 0) + (sameDay ? 0 : 1),
     pages: (previous?.pages || 0) + 1,
-    seen: seen.padEnd(slot, '0') + (old | bit).toString(16) + seen.slice(slot + 1)
+    // padEnd never shortens a string. Replace one digit, even when revisiting
+    // a page before the last recorded page.
+    seen: seen.slice(0, slot).padEnd(slot, '0') + (old | bit).toString(16) + seen.slice(slot + 1)
   };
 }
 
