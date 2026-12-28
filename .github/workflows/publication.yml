@@ -1,0 +1,14 @@
+name: Public source privacy
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  publication:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check source, history and tag attribution
+        run: python3 scripts/publication_check.py --ref="$GITHUB_REF"
